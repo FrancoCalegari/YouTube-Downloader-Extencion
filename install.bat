@@ -129,13 +129,11 @@ del "%SHORTCUT_VBS%" >nul 2>&1
 echo  [OK] Acceso directo de inicio automatico creado en:
 echo       %STARTUP_FOLDER%\YouTubeDownloaderBackend.lnk
 
-:: Tambien registrar tarea programada en Windows por seguridad
+:: Limpiar tarea programada previa si existia (evita doble inicio con la carpeta Startup)
 schtasks /query /tn "YouTubeDownloaderBackend" >nul 2>&1
 if %ERRORLEVEL% equ 0 (
     schtasks /delete /tn "YouTubeDownloaderBackend" /f >nul 2>&1
 )
-schtasks /create /tn "YouTubeDownloaderBackend" /tr "wscript.exe \"%SCRIPT_DIR%start_background.vbs\"" /sc onlogon /f >nul 2>&1
-echo  [OK] Tarea programada registrada en Windows (OnLogon).
 
 :: -----------------------------------------------------------------------------
 :: 5. Iniciar servicio en segundo plano ahora

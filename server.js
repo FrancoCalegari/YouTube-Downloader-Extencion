@@ -1,5 +1,6 @@
 import express from 'express';
 import cors from 'cors';
+import http from 'node:http';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -20,6 +21,7 @@ try {
 }
 
 // Configuration
+const HOST = process.env.HOST || '127.0.0.1';
 const PORT = parseInt(process.env.PORT, 10) || 23458;
 const DOWNLOADS_DIR = path.resolve(__dirname, process.env.DOWNLOADS_DIR || 'downloads');
 const DEBUG = process.env.DEBUG === 'true' || process.env.DEBUG === '1';
@@ -27,6 +29,7 @@ const DEBUG_LEVEL = (process.env.DEBUG_LEVEL || 'verbose').toLowerCase();
 const PLAYER_CLIENTS = process.env.YTDLP_PLAYER_CLIENTS || 'android,ios,web';
 const COOKIES_BROWSER = process.env.YTDLP_COOKIES_BROWSER || null;
 const COOKIE_FILE = process.env.YTDLP_COOKIE_FILE || null;
+const YTDLP_PATH = process.env.YTDLP_PATH || null;
 
 // File Retention TTL (10 minutes default)
 const FILE_TTL_MINUTES = parseInt(process.env.FILE_TTL_MINUTES, 10) || 10;
@@ -90,8 +93,32 @@ const logger = {
 // Express App
 const app = express();
 
+function isAllowedOrigin(origin) {
+  if (!origin) return true; // Non-browser clients (curl, chrome.downloads, etc.)
+  return (
+    origin.startsWith('chrome-extension://') ||
+    origin.startsWith('brave-extension://') ||
+    origin.startsWith('moz-extension://') ||
+    /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)
+  );
+}
+
+app.use((req, res, next) => {
+  if (req.get('Access-Control-Request-Private-Network')) {
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  }
+  const origin = req.get('origin');
+  if (origin && !isAllowedOrigin(origin)) {
+    logger.warn('CORS', `Origen bloqueado (${req.method} ${req.path}): ${origin}`);
+    return res.status(403).json({ error: 'Origen no permitido.' });
+  }
+  next();
+});
+
 app.use(cors({
-  origin: '*',
+  origin(origin, callback) {
+    callback(null, isAllowedOrigin(origin));
+  },
   methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization']
 }));
@@ -129,9 +156,29 @@ function formatDuration(seconds) {
   return `${mins}:${remSec.toString().padStart(2, '0')}`;
 }
 
+const ALLOWED_TYPES = new Set(['video', 'audio']);
+const ALLOWED_VIDEO_FORMATS = new Set(['mp4', 'webm', 'mkv']);
+const ALLOWED_AUDIO_FORMATS = new Set(['mp3', 'm4a', 'wav', 'flac', 'opus']);
+const ALLOWED_AUDIO_BITRATES = new Set(['320k', '256k', '192k', '128k', '64k', '320', '256', '192', '128', '64']);
+const TERMINAL_JOB_STATUSES = new Set(['ready', 'error', 'cancelled', 'expired']);
+const MAX_JOBS_HISTORY = 50;
+
+function resolveYtdlpCommand() {
+  if (YTDLP_PATH && fs.existsSync(YTDLP_PATH)) {
+    return YTDLP_PATH;
+  }
+  if (process.platform === 'win32') {
+    const localExe = path.join(__dirname, 'yt-dlp.exe');
+    if (fs.existsSync(localExe)) {
+      return localExe;
+    }
+  }
+  return 'yt-dlp';
+}
+
 function isYouTubeUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
-  return /^(https?:\/\/)?((www|music|m)\.)?(youtube\.com\/(watch\?|shorts\/|embed\/)|youtu\.be\/)/i.test(rawUrl.trim());
+  return /^(https?:\/\/)?((www|music|m)\.)?(youtube\.com\/(watch\?|shorts\/|embed\/|live\/)|youtu\.be\/)/i.test(rawUrl.trim());
 }
 
 function isInstagramUrl(rawUrl) {
@@ -171,10 +218,8 @@ function buildBaseYtdlpArgs(targetUrl = '') {
   return args;
 }
 
-// Broadcast job update to all connected SSE clients
-function notifyJobListeners(job) {
-  if (!job.listeners || job.listeners.size === 0) return;
-  const payload = JSON.stringify({
+function serializeJobState(job) {
+  return {
     jobId: job.id,
     status: job.status,
     percent: job.percent,
@@ -185,12 +230,18 @@ function notifyJobListeners(job) {
     fileName: job.fileName,
     error: job.error || null,
     debugMode: DEBUG
-  });
+  };
+}
+
+// Broadcast job update to all connected SSE clients
+function notifyJobListeners(job) {
+  if (!job.listeners || job.listeners.size === 0) return;
+  const payload = JSON.stringify(serializeJobState(job));
 
   for (const res of job.listeners) {
     try {
       res.write(`data: ${payload}\n\n`);
-      if (['ready', 'error', 'cancelled'].includes(job.status)) {
+      if (TERMINAL_JOB_STATUSES.has(job.status)) {
         res.end();
       }
     } catch {
@@ -227,11 +278,32 @@ function deleteJobFile(job, reason = 'Expirado') {
   }
 }
 
-// Periodic sweeper for orphaned/expired files (> 10 min)
+// Periodic sweeper for orphaned/expired files (> 10 min) and in-memory cache/jobs pruning
 function runStorageSweeper() {
   try {
-    if (!fs.existsSync(DOWNLOADS_DIR)) return;
     const now = Date.now();
+
+    // Purge expired metadata cache entries
+    for (const [key, entry] of infoCache.entries()) {
+      if (now - entry.timestamp >= CACHE_TTL_MS) {
+        infoCache.delete(key);
+      }
+    }
+
+    // Prune old terminal jobs to avoid unbounded memory growth
+    if (jobs.size > MAX_JOBS_HISTORY) {
+      const terminalOldestFirst = Array.from(jobs.values())
+        .filter(j => TERMINAL_JOB_STATUSES.has(j.status) && j.listeners.size === 0)
+        .sort((a, b) => a.createdAt - b.createdAt);
+
+      while (jobs.size > MAX_JOBS_HISTORY && terminalOldestFirst.length > 0) {
+        const oldest = terminalOldestFirst.shift();
+        if (oldest.cleanupTimer) clearTimeout(oldest.cleanupTimer);
+        jobs.delete(oldest.id);
+      }
+    }
+
+    if (!fs.existsSync(DOWNLOADS_DIR)) return;
     const files = fs.readdirSync(DOWNLOADS_DIR);
 
     for (const file of files) {
@@ -306,11 +378,12 @@ app.post('/api/debug/clear', (req, res) => {
 // 3. Fetch video metadata & available formats
 // -------------------------------------------------------------
 app.get('/api/info', async (req, res) => {
-  const videoUrl = req.query.url;
-  if (!videoUrl) {
+  const rawUrl = req.query.url;
+  if (!rawUrl || typeof rawUrl !== 'string') {
     return res.status(400).json({ error: 'Falta el parámetro "url".' });
   }
 
+  const videoUrl = rawUrl.trim();
   if (!isValidVideoUrl(videoUrl)) {
     return res.status(400).json({ error: 'URL no válida. Debe ser un enlace de YouTube, Instagram o Facebook válido.' });
   }
@@ -320,7 +393,7 @@ app.get('/api/info', async (req, res) => {
   // Check cache
   const cached = infoCache.get(videoUrl);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    logger.debug('CACHE', `Retornando metadatos desde caché para: ${videoUrl}`);
+    logger.info('CACHE', `Metadatos servidos desde caché: "${cached.data.title}"`);
     return res.json(cached.data);
   }
 
@@ -329,19 +402,32 @@ app.get('/api/info', async (req, res) => {
       ...buildBaseYtdlpArgs(videoUrl),
       '--dump-single-json',
       '--no-playlist',
-      videoUrl.trim()
+      videoUrl
     ];
 
-    logger.debug('YTDLP', `Ejecutando: yt-dlp ${args.join(' ')}`);
+    const ytdlpCmd = resolveYtdlpCommand();
+    logger.debug('YTDLP', `Ejecutando: ${ytdlpCmd} ${args.join(' ')}`);
 
-    const cp = spawn('yt-dlp', args);
+    const cp = spawn(ytdlpCmd, args);
     let stdoutData = '';
     let stderrData = '';
+    let responded = false;
 
     cp.stdout.on('data', (d) => { stdoutData += d.toString(); });
     cp.stderr.on('data', (d) => { stderrData += d.toString(); });
 
+    cp.on('error', (err) => {
+      if (responded || res.headersSent) return;
+      responded = true;
+      logger.error('YTDLP', `Error ejecutando ${ytdlpCmd}:`, err.message);
+      res.status(500).json({
+        error: 'No se pudo iniciar yt-dlp en el servidor. Verifica que esté instalado y en el PATH.'
+      });
+    });
+
     cp.on('close', (code) => {
+      if (responded || res.headersSent) return;
+      responded = true;
       if (code !== 0) {
         logger.error('YTDLP', `Error extrayendo información (código ${code})`, stderrData);
         let userMessage = 'No se pudo obtener información del video.';
@@ -454,21 +540,37 @@ app.get('/api/info', async (req, res) => {
 // 4. Initiate video or audio download
 // -------------------------------------------------------------
 app.post('/api/download', (req, res) => {
-  const { url, type = 'video', format = 'mp4', quality = 'best', title } = req.body;
+  const { url, type = 'video', format, quality = 'best', title } = req.body || {};
 
-  if (!url || !isValidVideoUrl(url)) {
+  if (!url || typeof url !== 'string' || !isValidVideoUrl(url)) {
     return res.status(400).json({ error: 'URL no válida.' });
   }
 
+  const normalizedType = String(type).toLowerCase();
+  if (!ALLOWED_TYPES.has(normalizedType)) {
+    return res.status(400).json({ error: 'Tipo de descarga no válido (usa "video" o "audio").' });
+  }
+
+  const isAudio = normalizedType === 'audio';
+  const targetExt = String(format || (isAudio ? 'mp3' : 'mp4')).toLowerCase();
+  const allowedFormats = isAudio ? ALLOWED_AUDIO_FORMATS : ALLOWED_VIDEO_FORMATS;
+  if (!allowedFormats.has(targetExt)) {
+    return res.status(400).json({ error: `Formato "${targetExt}" no soportado para ${normalizedType}.` });
+  }
+
+  const normalizedQuality = String(quality || (isAudio ? '192k' : 'best')).trim();
+  if (isAudio && !ALLOWED_AUDIO_BITRATES.has(normalizedQuality.toLowerCase())) {
+    return res.status(400).json({ error: `Bitrate "${normalizedQuality}" no soportado.` });
+  }
+
+  const cleanUrl = url.trim();
   const jobId = crypto.randomUUID();
-  const isAudio = type === 'audio';
-  const targetExt = isAudio ? (format || 'mp3') : (format || 'mp4');
   const safeTitle = sanitizeFileName(title || 'video');
   const outTemplate = path.join(DOWNLOADS_DIR, `${jobId}.%(ext)s`);
 
   // Build command arguments
   const args = [
-    ...buildBaseYtdlpArgs(url),
+    ...buildBaseYtdlpArgs(cleanUrl),
     '--newline',
     '--progress-template', 'PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.status)s|%(progress.total_bytes_estimate_str)s',
     '--no-playlist'
@@ -479,13 +581,13 @@ app.post('/api/download', (req, res) => {
     args.push('-f', 'ba/b');
     args.push('-x');
     args.push('--audio-format', targetExt);
-    const audioBitrate = (quality || '192k').replace(/k$/i, '') + 'K';
+    const audioBitrate = normalizedQuality.replace(/k$/i, '') + 'K';
     args.push('--audio-quality', audioBitrate);
   } else {
     // Video format specification
     let formatFilter = 'bestvideo+bestaudio/best';
-    if (quality && quality !== 'best' && quality !== 'Mejor disponible') {
-      const height = quality.replace(/\D/g, '');
+    if (normalizedQuality && normalizedQuality !== 'best' && normalizedQuality !== 'Mejor disponible') {
+      const height = normalizedQuality.replace(/\D/g, '');
       if (height) {
         formatFilter = `bestvideo[height<=${height}]+bestaudio/best[height<=${height}]/best[height<=${height}]`;
       }
@@ -495,12 +597,12 @@ app.post('/api/download', (req, res) => {
   }
 
   args.push('-o', outTemplate);
-  args.push(url.trim());
+  args.push(cleanUrl);
 
-  logger.info('DOWNLOAD', `[Job ${jobId}] Iniciando descarga de ${type.toUpperCase()}`, {
+  logger.info('DOWNLOAD', `[Job ${jobId}] Iniciando descarga de ${normalizedType.toUpperCase()}`, {
     format: targetExt,
-    quality,
-    url: url.trim(),
+    quality: normalizedQuality,
+    url: cleanUrl,
     title: safeTitle
   });
 
@@ -511,17 +613,17 @@ app.post('/api/download', (req, res) => {
   // Job state object
   const job = {
     id: jobId,
-    url,
-    type,
+    url: cleanUrl,
+    type: normalizedType,
     format: targetExt,
-    quality,
+    quality: normalizedQuality,
     title: title || 'Descargando video...',
     fileName: `${safeTitle}.${targetExt}`,
     status: 'queued',
     percent: 0,
     speed: '--',
     eta: '--',
-    stageMessage: 'Iniciando conexión con los servidores de YouTube...',
+    stageMessage: 'Iniciando conexión con el servidor multimedia...',
     filePath: null,
     fileSize: null,
     error: null,
@@ -534,8 +636,19 @@ app.post('/api/download', (req, res) => {
 
   // Spawn yt-dlp
   const startTime = Date.now();
-  const cp = spawn('yt-dlp', args);
+  const ytdlpCmd = resolveYtdlpCommand();
+  const cp = spawn(ytdlpCmd, args);
   job.childProcess = cp;
+
+  cp.on('error', (err) => {
+    job.childProcess = null;
+    if (job.status === 'cancelled') return;
+    job.status = 'error';
+    job.error = `No se pudo iniciar yt-dlp (${err.message}).`;
+    job.stageMessage = 'Error ejecutando yt-dlp';
+    logger.error('FAILURE', `[Job ${jobId}] Error al lanzar ${ytdlpCmd}:`, err.message);
+    notifyJobListeners(job);
+  });
 
   let stderrLog = '';
 
@@ -644,14 +757,22 @@ app.post('/api/download', (req, res) => {
     status: 'queued',
     title: job.title,
     format: targetExt,
-    quality,
+    quality: normalizedQuality,
     debug: DEBUG
   });
 });
 
 // -------------------------------------------------------------
-// 5. Server-Sent Events (SSE) for real-time progress
+// 5. Server-Sent Events (SSE) for real-time progress & Job Status
 // -------------------------------------------------------------
+app.get('/api/job/:jobId', (req, res) => {
+  const job = jobs.get(req.params.jobId);
+  if (!job) {
+    return res.status(404).json({ error: 'Trabajo no encontrado.' });
+  }
+  res.json(serializeJobState(job));
+});
+
 app.get('/api/progress/:jobId', (req, res) => {
   const { jobId } = req.params;
   const job = jobs.get(jobId);
@@ -660,45 +781,46 @@ app.get('/api/progress/:jobId', (req, res) => {
     return res.status(404).json({ error: 'Trabajo no encontrado.' });
   }
 
-  res.writeHead(200, {
+  const reqOrigin = req.get('origin');
+  const headers = {
     'Content-Type': 'text/event-stream',
     'Cache-Control': 'no-cache',
-    'Connection': 'keep-alive',
-    'Access-Control-Allow-Origin': '*'
-  });
+    'Connection': 'keep-alive'
+  };
+  if (reqOrigin && isAllowedOrigin(reqOrigin)) {
+    headers['Access-Control-Allow-Origin'] = reqOrigin;
+    headers['Vary'] = 'Origin';
+  }
 
+  res.writeHead(200, headers);
   res.write('\n');
 
   // Immediately send initial state
-  const payload = JSON.stringify({
-    jobId: job.id,
-    status: job.status,
-    percent: job.percent,
-    speed: job.speed,
-    eta: job.eta,
-    stageMessage: job.stageMessage,
-    downloadUrl: job.status === 'ready' ? `/api/download/${job.id}/file` : null,
-    fileName: job.fileName,
-    error: job.error || null,
-    debugMode: DEBUG
-  });
-  res.write(`data: ${payload}\n\n`);
+  res.write(`data: ${JSON.stringify(serializeJobState(job))}\n\n`);
 
-  if (['ready', 'error', 'cancelled'].includes(job.status)) {
+  if (TERMINAL_JOB_STATUSES.has(job.status)) {
     res.end();
     return;
   }
 
   job.listeners.add(res);
 
+  // Keep SSE connection alive during long FFmpeg conversions (< 30s MV3 SW idle timeout)
+  const heartbeat = setInterval(() => {
+    try {
+      res.write(': keepalive\n\n');
+    } catch {
+      clearInterval(heartbeat);
+      job.listeners.delete(res);
+    }
+  }, 10000);
+
   req.on('close', () => {
+    clearInterval(heartbeat);
     job.listeners.delete(res);
   });
 });
 
-// -------------------------------------------------------------
-// 6. Download the converted/processed file
-// -------------------------------------------------------------
 // -------------------------------------------------------------
 // 6. Download the converted/processed file
 // -------------------------------------------------------------
@@ -776,7 +898,7 @@ app.get('/api/history', (req, res) => {
       format: j.format,
       quality: j.quality,
       status: j.status,
-      fileSize: j.status === 'expired' ? 'Expirado (>10m)' : j.fileSize,
+      fileSize: j.status === 'expired' ? `Expirado (>${FILE_TTL_MINUTES}m)` : j.fileSize,
       fileName: j.fileName,
       createdAt: j.createdAt,
       completedAt: j.completedAt || null,
@@ -790,18 +912,19 @@ app.get('/api/history', (req, res) => {
 });
 
 // -------------------------------------------------------------
-// Start server
+// Start server (dual-stack loopback 127.0.0.1 + ::1 by default)
 // -------------------------------------------------------------
-const server = app.listen(PORT, () => {
+const server = http.createServer(app);
+server.listen({ port: PORT, host: HOST }, () => {
   console.log(`\n======================================================`);
   console.log(`🚀 YouTube Downloader Backend`);
-  console.log(`👉 Escuchando en: http://localhost:${PORT}`);
+  console.log(`👉 Escuchando en: http://${HOST}:${PORT} (y http://localhost:${PORT})`);
   console.log(`📁 Carpeta de descargas: ${DOWNLOADS_DIR}`);
   console.log(`⏱️  Retención de archivos (TTL): \x1b[33m${FILE_TTL_MINUTES} minutos\x1b[0m`);
   console.log(`🛠️  Modo de Depuración (DEBUG): ${DEBUG ? '\x1b[32mACTIVADO (verbose)\x1b[0m' : '\x1b[33mDESACTIVADO\x1b[0m'}`);
   console.log(`🌐 Clientes YouTube anti-403: \x1b[36m${PLAYER_CLIENTS}\x1b[0m`);
   console.log(`======================================================\n`);
-  logger.info('SERVER', `Servidor iniciado con éxito en puerto ${PORT} (TTL: ${FILE_TTL_MINUTES}m)`);
+  logger.info('SERVER', `Servidor iniciado con éxito en ${HOST}:${PORT} (TTL: ${FILE_TTL_MINUTES}m)`);
 });
 
 server.on('error', (err) => {
@@ -815,3 +938,16 @@ server.on('error', (err) => {
   }
   process.exit(1);
 });
+
+// Also bind IPv6 loopback (::1) when using default 127.0.0.1 so `localhost` works in IPv6-first browsers
+if (HOST === '127.0.0.1') {
+  const ipv6Server = http.createServer(app);
+  ipv6Server.listen({ port: PORT, host: '::1', ipv6Only: true }, () => {
+    logger.debug('SERVER', `Listener IPv6 loopback activo en [::1]:${PORT}`);
+  });
+  ipv6Server.on('error', (err) => {
+    if (!['EADDRNOTAVAIL', 'EAFNOSUPPORT', 'EADDRINUSE'].includes(err.code)) {
+      logger.warn('SERVER', `No se pudo iniciar listener IPv6 loopback: ${err.message}`);
+    }
+  });
+}

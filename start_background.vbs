@@ -12,4 +12,5 @@ scriptDir = fso.GetParentFolderName(WScript.ScriptFullName)
 WshShell.CurrentDirectory = scriptDir
 
 ' 0 = Ocultar ventana completamente, False = No bloquear
-WshShell.Run "cmd /c node server.js", 0, False
+' Redirige salida y errores a backend.log (ignorado por git) para facilitar depuracion
+WshShell.Run "cmd /c ""node server.js > backend.log 2>&1""", 0, False

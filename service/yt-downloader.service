@@ -5,10 +5,11 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/gowther/Documentos/proyectos/YouTube-Downloader-Extencion
+# Plantilla de ejemplo: install.sh genera la unidad con tus rutas reales en ~/.config/systemd/user/
+WorkingDirectory=/path/to/YouTube-Downloader-Extencion
 ExecStart=/usr/bin/node server.js
-Restart=always
-RestartSec=3
+Restart=on-failure
+RestartSec=5
 Environment=NODE_ENV=production
 Environment=PORT=23458
 StandardOutput=journal

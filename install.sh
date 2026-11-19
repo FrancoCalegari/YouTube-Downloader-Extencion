@@ -121,6 +121,12 @@ NODE_BIN="$(command -v node || echo "/usr/bin/node")"
 FFMPEG_BIN="$(command -v ffmpeg || echo "/usr/bin/ffmpeg")"
 YTDLP_BIN="$(command -v yt-dlp || echo "/usr/bin/yt-dlp")"
 
+NODE_MAJOR="$($NODE_BIN -p "process.versions.node.split('.')[0]" 2>/dev/null || echo 0)"
+if [ "$NODE_MAJOR" -lt 20 ]; then
+  print_error "Se requiere Node.js >= 20.12.0 (detectado: $($NODE_BIN -v 2>/dev/null || echo 'desconocido'))."
+  exit 1
+fi
+
 print_ok "Node.js:  $($NODE_BIN -v) ($NODE_BIN)"
 print_ok "FFmpeg:   $FFMPEG_BIN"
 print_ok "yt-dlp:   $($YTDLP_BIN --version 2>/dev/null || echo "ok") ($YTDLP_BIN)"
@@ -133,15 +139,21 @@ if [ ! -f "$ENV_FILE" ]; then
   if [ -f "$PROJECT_DIR/.env.example" ]; then
     cp "$PROJECT_DIR/.env.example" "$ENV_FILE"
     print_ok "Archivo .env creado a partir de .env.example"
+  else
+    echo "PORT=${PORT}" > "$ENV_FILE"
   fi
 fi
 
-# Asegurar que el puerto sea 23458
+# Respetar PORT existente en .env o añadirlo si falta
 if grep -q "^PORT=" "$ENV_FILE" 2>/dev/null; then
-  sed -i 's/^PORT=.*/PORT=23458/' "$ENV_FILE"
+  CONFIGURED_PORT="$(grep -E "^PORT=" "$ENV_FILE" | head -n1 | cut -d= -f2 | tr -d '[:space:]')"
+  if [[ "$CONFIGURED_PORT" =~ ^[0-9]+$ ]]; then
+    PORT="$CONFIGURED_PORT"
+  fi
 else
-  echo "PORT=23458" >> "$ENV_FILE"
+  echo "PORT=${PORT}" >> "$ENV_FILE"
 fi
+print_info "Puerto configurado en .env: ${CLR_BOLD}${PORT}${CLR_RESET}"
 
 # ------------------------------------------------------------------------------
 # 4. Instalación de Dependencias Node.js
@@ -209,6 +221,13 @@ print_ok "Unidad de servicio creada en: $SERVICE_FILE"
 # Recargar systemd y habilitar servicio en el contexto del usuario
 $RUN_AS_USER systemctl --user daemon-reload
 $RUN_AS_USER systemctl --user enable "${SERVICE_NAME}.service"
+$RUN_AS_USER systemctl --user stop "${SERVICE_NAME}.service" 2>/dev/null || true
+for pid in $(pgrep -u "$TARGET_USER" -f "node.*server\.js|yt-dlp|ffmpeg" 2>/dev/null || true); do
+  if [ "$(readlink -f "/proc/$pid/cwd" 2>/dev/null)" = "$PROJECT_DIR" ]; then
+    kill -TERM "$pid" 2>/dev/null || true
+  fi
+done
+sleep 1
 $RUN_AS_USER systemctl --user restart "${SERVICE_NAME}.service"
 
 # Habilitar persistencia (linger) para que inicie aunque no haya sesión gráfica abierta
@@ -224,7 +243,7 @@ sleep 2
 
 HEALTH_CHECK=0
 for i in {1..5}; do
-  if curl -s "http://localhost:${PORT}/api/health" | grep -q '"status":"ok"'; then
+  if curl -s --max-time 2 "http://127.0.0.1:${PORT}/api/health" | grep -q '"status":"ok"'; then
     HEALTH_CHECK=1
     break
   fi

@@ -1,16 +1,25 @@
 /**
  * YouTube Downloader & Converter Pro - Popup Controller
- * Communicates with the Node.js backend, handles real-time SSE progress,
- * format conversion options, and Chrome download manager triggers.
+ * Communicates with the Node.js backend & background service worker,
+ * handles format options, persistent job state, and safe DOM rendering.
  */
 
-const SERVER_BASE = 'http://localhost:23458';
+const DEFAULT_SERVER_URL = 'http://localhost:23458';
+const LEGACY_PORT_3000_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]):3000\/?$/i;
+let serverBase = DEFAULT_SERVER_URL;
+let userSettings = {
+  serverUrl: serverBase,
+  preferredType: 'video',
+  preferredVideoQuality: 'best',
+  preferredVideoFormat: 'mp4',
+  preferredAudioFormat: 'mp3',
+  preferredAudioBitrate: '192k',
+  autoSave: true
+};
 
 // State
-let currentTabUrl = '';
 let currentVideoInfo = null;
 let currentJobId = null;
-let activeSSE = null;
 let activeType = 'video'; // 'video' | 'audio'
 let completedDownloadUrl = null;
 let completedFileName = null;
@@ -66,29 +75,101 @@ const historyItems = document.getElementById('historyItems');
 const historyEmpty = document.getElementById('historyEmpty');
 
 // -------------------------------------------------------------
-// 1. Connection check with Node server
+// 0. Settings Sync
+// -------------------------------------------------------------
+async function loadSettings() {
+  try {
+    const res = await Promise.race([
+      chrome.runtime.sendMessage({ type: 'GET_SETTINGS' }),
+      new Promise((resolve) => setTimeout(() => resolve(null), 800))
+    ]);
+    if (res?.success && res.settings) {
+      userSettings = { ...userSettings, ...res.settings };
+      if (!userSettings.serverUrl || LEGACY_PORT_3000_RE.test(userSettings.serverUrl)) {
+        userSettings.serverUrl = DEFAULT_SERVER_URL;
+        persistSettings({ serverUrl: DEFAULT_SERVER_URL });
+      }
+      serverBase = userSettings.serverUrl;
+
+      if (userSettings.preferredVideoFormat) {
+        videoFormatSelect.value = userSettings.preferredVideoFormat;
+      }
+      if (userSettings.preferredAudioFormat) {
+        audioFormatSelect.value = userSettings.preferredAudioFormat;
+      }
+      if (userSettings.preferredAudioBitrate) {
+        audioBitrateSelect.value = userSettings.preferredAudioBitrate;
+      }
+      if (userSettings.preferredType === 'audio') {
+        switchType('audio', false);
+      }
+    }
+  } catch (err) {
+    console.warn('Could not load settings:', err);
+  }
+}
+
+function persistSettings(partial) {
+  userSettings = { ...userSettings, ...partial };
+  chrome.runtime.sendMessage({ type: 'SAVE_SETTINGS', settings: partial }).catch(() => {});
+}
+
+// -------------------------------------------------------------
+// 1. Connection check with Node server (with localhost/127.0.0.1 fallback)
 // -------------------------------------------------------------
 async function checkBackendConnection() {
   statusPill.className = 'status-indicator';
   statusLabel.textContent = 'Verificando...';
 
+  const candidates = new Set([serverBase]);
+  if (serverBase.includes('localhost')) {
+    candidates.add(serverBase.replace('localhost', '127.0.0.1'));
+  } else if (serverBase.includes('127.0.0.1')) {
+    candidates.add(serverBase.replace('127.0.0.1', 'localhost'));
+  }
+  candidates.add(DEFAULT_SERVER_URL);
+  candidates.add('http://127.0.0.1:23458');
+
+  for (const candidate of candidates) {
+    try {
+      const res = await fetch(`${candidate}/api/health`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(2500)
+      });
+      if (res.ok) {
+        serverBase = candidate;
+        statusPill.className = 'status-indicator online';
+        statusLabel.textContent = 'Conectado';
+        offlineCard.style.display = 'none';
+        startDownloadBtn.disabled = false;
+        return true;
+      }
+      console.warn(`Backend health check on ${candidate} returned HTTP ${res.status}`);
+    } catch (err) {
+      console.warn(`Backend health check failed on ${candidate}:`, err?.message || err);
+    }
+  }
+
+  // Fallback via background service worker
   try {
-    const res = await fetch(`${SERVER_BASE}/api/health`, { method: 'GET' });
-    if (res.ok) {
+    const swRes = await chrome.runtime.sendMessage({ type: 'CHECK_BACKEND' });
+    if (swRes?.online) {
+      if (swRes.serverUrl) serverBase = swRes.serverUrl;
       statusPill.className = 'status-indicator online';
       statusLabel.textContent = 'Conectado';
       offlineCard.style.display = 'none';
       startDownloadBtn.disabled = false;
       return true;
     }
-    throw new Error('Not OK');
-  } catch {
-    statusPill.className = 'status-indicator offline';
-    statusLabel.textContent = 'Offline';
-    offlineCard.style.display = 'flex';
-    startDownloadBtn.disabled = true;
-    return false;
+  } catch (err) {
+    console.warn('Service worker CHECK_BACKEND fallback failed:', err?.message || err);
   }
+
+  statusPill.className = 'status-indicator offline';
+  statusLabel.textContent = 'Offline';
+  offlineCard.style.display = 'flex';
+  startDownloadBtn.disabled = true;
+  return false;
 }
 
 // -------------------------------------------------------------
@@ -99,11 +180,10 @@ async function detectActiveTab() {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (tab && tab.url) {
       const url = tab.url;
-      const isYouTube = /(?:youtube\.com\/(?:watch|shorts|embed)|youtu\.be\/)/i.test(url);
+      const isYouTube = /(?:youtube\.com\/(?:watch|shorts|embed|live)|youtu\.be\/)/i.test(url);
       const isInstagram = /(?:instagram\.com\/(?:p|reel|reels)\/)/i.test(url);
       const isFacebook = /(?:facebook\.com\/(?:watch|reel|reels|share|.*videos?|video\.php)|fb\.watch\/)/i.test(url);
       if (isYouTube || isInstagram || isFacebook) {
-        currentTabUrl = url;
         videoUrlInput.value = url;
         clearUrlBtn.style.display = 'block';
         await loadVideoInfo(url);
@@ -127,7 +207,9 @@ async function loadVideoInfo(url) {
   videoPreviewCard.style.display = 'none';
 
   try {
-    const res = await fetch(`${SERVER_BASE}/api/info?url=${encodeURIComponent(url.trim())}`);
+    const res = await fetch(`${serverBase}/api/info?url=${encodeURIComponent(url.trim())}`, {
+      signal: AbortSignal.timeout(30000)
+    });
     if (!res.ok) {
       const errorData = await res.json().catch(() => ({}));
       throw new Error(errorData.error || 'No se pudo cargar la información del video');
@@ -136,22 +218,22 @@ async function loadVideoInfo(url) {
     const data = await res.json();
     currentVideoInfo = data;
 
-    // Fill UI
-    videoThumb.src = data.thumbnail;
+    // Fill UI safely
+    videoThumb.src = data.thumbnail || '';
     videoDuration.textContent = data.durationFormatted || '0:00';
     videoTitle.textContent = data.title;
     videoTitle.title = data.title;
     videoChannel.textContent = data.uploader || 'Canal desconocido';
 
-    // Populate video qualities
+    // Populate video qualities safely
     if (data.videoQualities && data.videoQualities.length > 0) {
-      videoQualitySelect.innerHTML = '';
-      data.videoQualities.forEach((q) => {
+      const options = data.videoQualities.map((q) => {
         const opt = document.createElement('option');
         opt.value = q.id;
         opt.textContent = q.label;
-        videoQualitySelect.appendChild(opt);
+        return opt;
       });
+      videoQualitySelect.replaceChildren(...options);
     }
 
     infoLoader.style.display = 'none';
@@ -166,7 +248,7 @@ async function loadVideoInfo(url) {
 // -------------------------------------------------------------
 // 4. Mode Switching (Video vs Audio)
 // -------------------------------------------------------------
-function switchType(type) {
+function switchType(type, save = true) {
   activeType = type;
   if (type === 'video') {
     tabVideo.classList.add('active');
@@ -178,6 +260,9 @@ function switchType(type) {
     tabVideo.classList.remove('active');
     paneAudio.style.display = 'block';
     paneVideo.style.display = 'none';
+  }
+  if (save) {
+    persistSettings({ preferredType: type });
   }
   updateDownloadButtonText();
 }
@@ -195,7 +280,7 @@ function updateDownloadButtonText() {
 }
 
 // -------------------------------------------------------------
-// 5. Start Download & Handle Live SSE Progress
+// 5. Start Download via Service Worker (Survives Popup Close)
 // -------------------------------------------------------------
 async function handleStartDownload() {
   const url = videoUrlInput.value.trim();
@@ -220,83 +305,91 @@ async function handleStartDownload() {
   downloadBtnText.textContent = 'Preparando...';
 
   try {
-    const res = await fetch(`${SERVER_BASE}/api/download`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, type, format, quality, title })
+    const res = await chrome.runtime.sendMessage({
+      type: 'START_BACKEND_DOWNLOAD',
+      payload: {
+        url,
+        type,
+        format,
+        quality,
+        title,
+        saveAs: !userSettings.autoSave
+      }
     });
 
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || 'Error al iniciar la descarga');
+    if (!res?.success) {
+      throw new Error(res?.error || 'Error al iniciar la descarga');
     }
 
-    const { jobId } = await res.json();
-    currentJobId = jobId;
-
-    // Show progress UI
-    progressCard.style.display = 'flex';
-    completedCard.style.display = 'none';
-    progressFill.style.width = '0%';
-    progressPct.textContent = '0%';
-    progressStage.textContent = type === 'audio' ? 'Descargando audio...' : 'Descargando video...';
-    metricSpeed.textContent = '--';
-    metricEta.textContent = '--';
-
-    // Start listening to Server-Sent Events (SSE)
-    if (activeSSE) {
-      activeSSE.close();
-    }
-
-    activeSSE = new EventSource(`${SERVER_BASE}/api/progress/${jobId}`);
-
-    activeSSE.onmessage = (event) => {
-      try {
-        const data = JSON.parse(event.data);
-
-        // Update progress bar & percentages
-        const pct = Math.round(data.percent || 0);
-        progressFill.style.width = `${pct}%`;
-        progressPct.textContent = `${pct}%`;
-        metricSpeed.textContent = data.speed || '--';
-        metricEta.textContent = data.eta || '--';
-
-        if (data.stageMessage) {
-          progressStage.textContent = data.stageMessage;
-        }
-
-        // Update Chrome extension badge text
-        chrome.runtime.sendMessage({
-          type: 'UPDATE_BADGE',
-          text: `${pct}%`,
-          color: activeType === 'audio' ? '#8b5cf6' : '#ff0033'
-        }).catch(() => {});
-
-        // On finished
-        if (data.status === 'ready') {
-          activeSSE.close();
-          activeSSE = null;
-          onJobCompleted(data);
-        } else if (data.status === 'error') {
-          activeSSE.close();
-          activeSSE = null;
-          onJobError(data.error || 'Error inesperado durante la descarga');
-        }
-      } catch (e) {
-        console.error('SSE JSON error:', e);
-      }
-    };
-
-    activeSSE.onerror = () => {
-      console.warn('SSE disconnected or closed.');
-    };
-
+    currentJobId = res.jobId;
+    renderJobUpdate({
+      jobId: res.jobId,
+      status: 'queued',
+      percent: 0,
+      speed: '--',
+      eta: '--',
+      stageMessage: type === 'audio' ? 'Iniciando descarga de audio...' : 'Iniciando descarga de video...'
+    });
   } catch (err) {
     alert(`Error: ${err.message}`);
     startDownloadBtn.disabled = false;
     updateDownloadButtonText();
   }
 }
+
+function renderJobUpdate(data) {
+  if (!data) return;
+  if (currentJobId && data.jobId && data.jobId !== currentJobId) return;
+
+  currentJobId = data.jobId || currentJobId;
+
+  if (['queued', 'downloading', 'converting'].includes(data.status)) {
+    const pct = Math.round(data.percent || 0);
+    progressCard.style.display = 'flex';
+    completedCard.style.display = 'none';
+    startDownloadBtn.disabled = true;
+    progressFill.style.width = `${pct}%`;
+    progressPct.textContent = `${pct}%`;
+    metricSpeed.textContent = data.speed || '--';
+    metricEta.textContent = data.eta || '--';
+    if (data.stageMessage) {
+      progressStage.textContent = data.stageMessage;
+    }
+  } else if (data.status === 'ready') {
+    onJobCompleted(data);
+  } else if (data.status === 'error') {
+    onJobError(data.error || 'Error inesperado durante la descarga', false);
+  } else if (data.status === 'cancelled' || data.status === 'expired') {
+    progressCard.style.display = 'none';
+    startDownloadBtn.disabled = false;
+    updateDownloadButtonText();
+  }
+}
+
+async function restoreActiveJob() {
+  try {
+    const res = await chrome.runtime.sendMessage({ type: 'GET_ACTIVE_JOB' });
+    const job = res?.activeJob;
+    if (!job) return;
+
+    if (['queued', 'downloading', 'converting'].includes(job.status)) {
+      currentJobId = job.jobId;
+      renderJobUpdate(job);
+    } else if (job.status === 'ready' && job.downloadUrl) {
+      currentJobId = job.jobId;
+      renderJobUpdate(job);
+    }
+  } catch (err) {
+    console.warn('Could not restore active job:', err);
+  }
+}
+
+// Listen for real-time updates forwarded by the service worker
+chrome.runtime.onMessage.addListener((message) => {
+  if (message.type === 'DOWNLOAD_JOB_UPDATE' && message.data) {
+    renderJobUpdate(message.data);
+  }
+});
 
 // -------------------------------------------------------------
 // 6. Finished & Error Handlers
@@ -307,30 +400,23 @@ function onJobCompleted(jobData) {
   startDownloadBtn.disabled = false;
   updateDownloadButtonText();
 
-  completedDownloadUrl = `${SERVER_BASE}${jobData.downloadUrl}`;
+  completedDownloadUrl = `${serverBase}${jobData.downloadUrl}`;
   completedFileName = jobData.fileName || 'media_download';
   completedFileNameEl.textContent = completedFileName;
-
-  // Notify background script
-  chrome.runtime.sendMessage({
-    type: 'NOTIFY_COMPLETED',
-    fileName: completedFileName
-  }).catch(() => {});
-
-  // Automatically trigger Chrome native download dialog/save
-  triggerFileSave();
 }
 
-function onJobError(errorMessage) {
+function onJobError(errorMessage, notify = true) {
   progressCard.style.display = 'none';
   startDownloadBtn.disabled = false;
   updateDownloadButtonText();
   alert(`Error en la descarga: ${errorMessage}`);
 
-  chrome.runtime.sendMessage({
-    type: 'NOTIFY_ERROR',
-    error: errorMessage
-  }).catch(() => {});
+  if (notify) {
+    chrome.runtime.sendMessage({
+      type: 'NOTIFY_ERROR',
+      error: errorMessage
+    }).catch(() => {});
+  }
 }
 
 // -------------------------------------------------------------
@@ -346,7 +432,6 @@ async function triggerFileSave() {
     saveAs: true
   }, (response) => {
     if (chrome.runtime.lastError || (response && !response.success)) {
-      // Fallback: direct window open/download
       window.open(completedDownloadUrl, '_blank');
     }
   });
@@ -358,74 +443,88 @@ async function triggerFileSave() {
 async function cancelCurrentJob() {
   if (!currentJobId) return;
 
-  try {
-    await fetch(`${SERVER_BASE}/api/cancel/${currentJobId}`, { method: 'POST' });
-  } catch (e) {
-    console.error('Cancel request failed:', e);
-  }
+  await chrome.runtime.sendMessage({
+    type: 'CANCEL_BACKEND_DOWNLOAD',
+    jobId: currentJobId
+  }).catch(() => {});
 
-  if (activeSSE) {
-    activeSSE.close();
-    activeSSE = null;
-  }
-
+  currentJobId = null;
   progressCard.style.display = 'none';
   startDownloadBtn.disabled = false;
   updateDownloadButtonText();
-
-  chrome.runtime.sendMessage({ type: 'UPDATE_BADGE', text: '' }).catch(() => {});
 }
 
 // -------------------------------------------------------------
-// 9. Recent Downloads Drawer
+// 9. Recent Downloads Drawer (Safe DOM construction, no innerHTML)
 // -------------------------------------------------------------
 async function loadHistory() {
   try {
-    const res = await fetch(`${SERVER_BASE}/api/history`);
+    const res = await fetch(`${serverBase}/api/history`, {
+      signal: AbortSignal.timeout(4000)
+    });
     if (!res.ok) return;
     const history = await res.json();
 
     if (!history || history.length === 0) {
       historyEmpty.style.display = 'block';
-      historyItems.innerHTML = '';
+      historyItems.replaceChildren();
       return;
     }
 
     historyEmpty.style.display = 'none';
-    historyItems.innerHTML = '';
 
-    history.forEach((item) => {
+    const nodes = history.map((item) => {
       const el = document.createElement('div');
       el.className = 'history-item';
-      el.innerHTML = `
-        <div class="history-item-info">
-          <div class="history-item-title" title="${item.title}">${item.title}</div>
-          <div>
-            <span class="history-item-badge">${(item.format || 'MP4').toUpperCase()}</span>
-            <span class="history-item-badge">${item.fileSize || item.quality || ''}</span>
-          </div>
-        </div>
-        ${
-          item.status === 'ready' && item.downloadUrl
-            ? `<button class="history-item-btn" data-url="${SERVER_BASE}${item.downloadUrl}" data-name="${item.fileName}">Guardar</button>`
-            : `<span style="color: #9ba1b0; font-size: 10px;">${item.status === 'expired' ? 'Expirado (>10m)' : item.status}</span>`
-        }
-      `;
 
-      const dlBtn = el.querySelector('.history-item-btn');
-      if (dlBtn) {
+      const info = document.createElement('div');
+      info.className = 'history-item-info';
+
+      const titleEl = document.createElement('div');
+      titleEl.className = 'history-item-title';
+      titleEl.textContent = item.title || 'Sin título';
+      titleEl.title = item.title || '';
+
+      const badges = document.createElement('div');
+      const fmtBadge = document.createElement('span');
+      fmtBadge.className = 'history-item-badge';
+      fmtBadge.textContent = (item.format || 'MP4').toUpperCase();
+
+      const sizeBadge = document.createElement('span');
+      sizeBadge.className = 'history-item-badge';
+      sizeBadge.textContent = item.fileSize || item.quality || '';
+
+      badges.append(fmtBadge, document.createTextNode(' '), sizeBadge);
+      info.append(titleEl, badges);
+      el.appendChild(info);
+
+      if (item.status === 'ready' && item.downloadUrl) {
+        const dlBtn = document.createElement('button');
+        dlBtn.className = 'history-item-btn';
+        dlBtn.textContent = 'Guardar';
+        const fullUrl = `${serverBase}${item.downloadUrl}`;
+        const fileName = item.fileName || 'media_download';
         dlBtn.addEventListener('click', () => {
           chrome.runtime.sendMessage({
             type: 'DOWNLOAD_FILE',
-            url: dlBtn.dataset.url,
-            fileName: dlBtn.dataset.name,
+            url: fullUrl,
+            fileName,
             saveAs: true
           });
         });
+        el.appendChild(dlBtn);
+      } else {
+        const statusSpan = document.createElement('span');
+        statusSpan.style.color = '#9ba1b0';
+        statusSpan.style.fontSize = '10px';
+        statusSpan.textContent = item.status === 'expired' ? 'Expirado' : item.status;
+        el.appendChild(statusSpan);
       }
 
-      historyItems.appendChild(el);
+      return el;
     });
+
+    historyItems.replaceChildren(...nodes);
   } catch (err) {
     console.warn('Could not load history:', err);
   }
@@ -435,18 +534,15 @@ async function loadHistory() {
 // 10. Event Listeners Setup
 // -------------------------------------------------------------
 function setupEventListeners() {
-  // Retry connection
   btnRetryConnection.addEventListener('click', checkBackendConnection);
   statusPill.addEventListener('click', checkBackendConnection);
 
-  // Copy command
   copyCmdBtn.addEventListener('click', () => {
     navigator.clipboard.writeText('npm start');
     copyCmdBtn.textContent = '✓';
     setTimeout(() => { copyCmdBtn.textContent = '📋'; }, 2000);
   });
 
-  // URL input controls
   videoUrlInput.addEventListener('input', () => {
     clearUrlBtn.style.display = videoUrlInput.value ? 'block' : 'none';
   });
@@ -469,17 +565,23 @@ function setupEventListeners() {
     loadVideoInfo(videoUrlInput.value.trim());
   });
 
-  // Type tabs
   tabVideo.addEventListener('click', () => switchType('video'));
   tabAudio.addEventListener('click', () => switchType('audio'));
 
-  // Option changes
   videoQualitySelect.addEventListener('change', updateDownloadButtonText);
-  videoFormatSelect.addEventListener('change', updateDownloadButtonText);
-  audioFormatSelect.addEventListener('change', updateDownloadButtonText);
-  audioBitrateSelect.addEventListener('change', updateDownloadButtonText);
+  videoFormatSelect.addEventListener('change', () => {
+    persistSettings({ preferredVideoFormat: videoFormatSelect.value });
+    updateDownloadButtonText();
+  });
+  audioFormatSelect.addEventListener('change', () => {
+    persistSettings({ preferredAudioFormat: audioFormatSelect.value });
+    updateDownloadButtonText();
+  });
+  audioBitrateSelect.addEventListener('change', () => {
+    persistSettings({ preferredAudioBitrate: audioBitrateSelect.value });
+    updateDownloadButtonText();
+  });
 
-  // Action buttons
   startDownloadBtn.addEventListener('click', handleStartDownload);
   cancelJobBtn.addEventListener('click', cancelCurrentJob);
   btnSaveFile.addEventListener('click', triggerFileSave);
@@ -487,10 +589,11 @@ function setupEventListeners() {
   btnNewDownload.addEventListener('click', () => {
     completedCard.style.display = 'none';
     progressCard.style.display = 'none';
+    currentJobId = null;
+    chrome.runtime.sendMessage({ type: 'CLEAR_ACTIVE_JOB' }).catch(() => {});
     updateDownloadButtonText();
   });
 
-  // History Drawer toggle
   toggleHistoryBtn.addEventListener('click', () => {
     const isClosed = historyList.style.display === 'none';
     historyList.style.display = isClosed ? 'flex' : 'none';
@@ -505,11 +608,13 @@ function setupEventListeners() {
 // 11. App Initialization
 // -------------------------------------------------------------
 document.addEventListener('DOMContentLoaded', async () => {
+  await loadSettings();
   setupEventListeners();
   updateDownloadButtonText();
 
   const isOnline = await checkBackendConnection();
   if (isOnline) {
+    await restoreActiveJob();
     await detectActiveTab();
   }
 });

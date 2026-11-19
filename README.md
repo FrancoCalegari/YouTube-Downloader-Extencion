@@ -23,7 +23,37 @@
 
 ## 🖥️ Modos de uso
 
-### Interfaz gráfica
+### Extensión de Chrome + Backend Node.js
+
+El proyecto incluye una extensión de Chrome (Manifest V3) en [`extension/`](./extension) y un servidor local en Node.js ([`server.js`](./server.js)) que escucha en `127.0.0.1:23458`.
+
+- **Plataformas en la extensión:** YouTube (watch, Shorts y live), Instagram (Reels, posts y fotos) y Facebook (Watch, Reels y videos).
+- **Requisitos:** **Node.js >= 20.12.0**, **FFmpeg** y **yt-dlp**.
+
+#### Instalación del servicio en segundo plano
+
+```bash
+# Linux (systemd --user)
+./install.sh
+
+# Desinstalar en Linux
+./uninstall.sh
+```
+
+En Windows, ejecuta [`install.bat`](./install.bat) (configura inicio automático en segundo plano sin ventana de consola vía `start_background.vbs`). Para detenerlo o desinstalarlo usa `stop_backend.bat` o `uninstall.bat`.
+
+#### Configuración (`.env`)
+
+Copia `.env.example` como `.env` para personalizar `PORT`, `DOWNLOADS_DIR`, `FILE_TTL_MINUTES`, `DEBUG`, `YTDLP_PLAYER_CLIENTS` o cookies (`YTDLP_COOKIES_BROWSER`, `YTDLP_COOKIE_FILE`).
+
+#### Cargar la extensión en Chrome
+
+1. Abre `chrome://extensions/` y activa **Modo de desarrollador**.
+2. Haz clic en **Cargar descomprimida** y selecciona la carpeta `extension/`.
+
+---
+
+### Interfaz gráfica (Python)
 
 ```bash
 python main.py
@@ -160,12 +190,19 @@ pip install -r requirements.txt
 ## 📂 Estructura del proyecto
 
 ```
-multi-downloader/
-├── main.py          # Interfaz gráfica (GUI) — punto de entrada principal
-├── cli.py           # Interfaz de línea de comandos (CLI)
-├── core.py          # Motor de descarga compartido (lógica pura, sin UI)
-├── requirements.txt # Dependencias de Python
-├── DESIGN.md        # Sistema de diseño (tokens, paleta, componentes)
+YouTube-Downloader-Extencion/
+├── server.js            # Backend HTTP/SSE en Node.js (puerto 23458)
+├── package.json         # Dependencias Node.js (Express 5, CORS, Node >= 20.12)
+├── .env.example         # Plantilla de variables de entorno
+├── install.sh / .bat    # Instaladores del servicio en segundo plano (Linux/Windows)
+├── uninstall.sh / .bat  # Desinstaladores del servicio
+├── service/             # Plantilla systemd para Linux
+├── extension/           # Extensión de Chrome (Manifest V3: popup, content, background)
+├── main.py              # Interfaz gráfica Python (GUI)
+├── cli.py               # Interfaz de línea de comandos Python (CLI)
+├── core.py              # Motor de descarga compartido en Python
+├── requirements.txt     # Dependencias de Python
+├── DESIGN.md            # Sistema de diseño (tokens, paleta, componentes)
 ├── .gitignore
 └── README.md
 ```

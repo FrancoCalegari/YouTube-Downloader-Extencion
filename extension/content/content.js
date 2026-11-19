@@ -17,7 +17,7 @@
   let activeDropdown = null;
 
   // -------------------------------------------------------------
-  // 1. Toast Notifications
+  // 1. Toast Notifications (Safe DOM construction)
   // -------------------------------------------------------------
   function showToast(message, type = 'info', duration = 3500) {
     const existing = document.querySelector('.ytdl-toast');
@@ -25,14 +25,20 @@
 
     const toast = document.createElement('div');
     toast.className = 'ytdl-toast';
-    const icon = type === 'error' ? '❌' : type === 'success' ? '✅' : '⚡';
 
-    toast.innerHTML = `
-      <span class="ytdl-toast-icon">${icon}</span>
-      <div class="ytdl-toast-body">
-        <span class="ytdl-toast-message">${message}</span>
-      </div>
-    `;
+    const iconEl = document.createElement('span');
+    iconEl.className = 'ytdl-toast-icon';
+    iconEl.textContent = type === 'error' ? '❌' : type === 'success' ? '✅' : '⚡';
+
+    const bodyEl = document.createElement('div');
+    bodyEl.className = 'ytdl-toast-body';
+
+    const msgEl = document.createElement('span');
+    msgEl.className = 'ytdl-toast-message';
+    msgEl.textContent = String(message ?? '');
+
+    bodyEl.appendChild(msgEl);
+    toast.append(iconEl, bodyEl);
     document.body.appendChild(toast);
 
     setTimeout(() => {
@@ -41,6 +47,20 @@
       toast.style.transition = 'all 0.25s ease';
       setTimeout(() => toast.remove(), 250);
     }, duration);
+  }
+
+  function downloadFileDirect(url, fileName, startToast) {
+    if (startToast) showToast(startToast, 'info', 2500);
+    chrome.runtime.sendMessage({
+      type: 'DOWNLOAD_FILE',
+      url,
+      fileName,
+      saveAs: false
+    }, (res) => {
+      if (chrome.runtime.lastError || !res?.success) {
+        showToast('Error al descargar el archivo directamente.', 'error', 4000);
+      }
+    });
   }
 
   // Close open dropdowns when clicking outside
@@ -175,7 +195,7 @@
   // 4. YouTube Standard Watch Page Button
   // -------------------------------------------------------------
   function injectYouTubeWatchButton() {
-    if (!window.location.pathname.startsWith('/watch')) return;
+    if (!window.location.pathname.startsWith('/watch') && !window.location.pathname.startsWith('/live')) return;
     if (document.getElementById('ytdl-native-button')) return;
 
     const targetContainer = document.querySelector(
@@ -299,11 +319,11 @@
       menu.className = 'ytdl-shorts-menu';
       menu.style.display = 'none';
       menu.innerHTML = `
-        <button class="ytdl-menu-item" id="ytdl-shorts-video">
+        <button class="ytdl-menu-item" data-action="video">
           <span class="icon">📹</span>
           <span>Video MP4 (Mejor)</span>
         </button>
-        <button class="ytdl-menu-item" id="ytdl-shorts-audio">
+        <button class="ytdl-menu-item" data-action="audio">
           <span class="icon">🎵</span>
           <span>Audio MP3 (320k)</span>
         </button>
@@ -326,7 +346,7 @@
         return { title, url: shortUrl };
       };
 
-      menu.querySelector('#ytdl-shorts-video').addEventListener('click', (e) => {
+      menu.querySelector('[data-action="video"]').addEventListener('click', (e) => {
         e.stopPropagation();
         menu.style.display = 'none';
         const { title, url } = getShortsData();
@@ -339,7 +359,7 @@
         });
       });
 
-      menu.querySelector('#ytdl-shorts-audio').addEventListener('click', (e) => {
+      menu.querySelector('[data-action="audio"]').addEventListener('click', (e) => {
         e.stopPropagation();
         menu.style.display = 'none';
         const { title, url } = getShortsData();
@@ -409,15 +429,15 @@
         reelMenu.className = 'ytdl-ig-menu';
         reelMenu.style.display = 'none';
         reelMenu.innerHTML = `
-          <button class="ytdl-menu-item" id="ytdl-ig-reel-direct">
+          <button class="ytdl-menu-item" data-action="direct">
             <span class="icon">⚡</span>
             <span>Video MP4 (Directo HD)</span>
           </button>
-          <button class="ytdl-menu-item" id="ytdl-ig-reel-audio">
+          <button class="ytdl-menu-item" data-action="audio">
             <span class="icon">🎵</span>
             <span>Audio MP3 (Backend)</span>
           </button>
-          <button class="ytdl-menu-item" id="ytdl-ig-reel-backend">
+          <button class="ytdl-menu-item" data-action="backend">
             <span class="icon">📹</span>
             <span>Video MP4 (Backend)</span>
           </button>
@@ -439,18 +459,12 @@
         };
 
         // Direct Video download (Frontend logic: zero backend resources)
-        reelMenu.querySelector('#ytdl-ig-reel-direct').addEventListener('click', (e) => {
+        reelMenu.querySelector('[data-action="direct"]').addEventListener('click', (e) => {
           e.stopPropagation();
           reelMenu.style.display = 'none';
           const videoSrc = getReelVideoSrc();
           if (videoSrc && !videoSrc.startsWith('blob:')) {
-            showToast('Descargando Reel directamente...', 'info', 2500);
-            chrome.runtime.sendMessage({
-              type: 'DOWNLOAD_FILE',
-              url: videoSrc,
-              fileName: `instagram_reel_${Date.now()}.mp4`,
-              saveAs: false
-            });
+            downloadFileDirect(videoSrc, `instagram_reel_${Date.now()}.mp4`, 'Descargando Reel directamente...');
           } else {
             // If blob or direct src unavailable, fall back to backend
             showToast('Procesando video vía backend...', 'info', 2500);
@@ -465,7 +479,7 @@
         });
 
         // Audio MP3 conversion via backend
-        reelMenu.querySelector('#ytdl-ig-reel-audio').addEventListener('click', (e) => {
+        reelMenu.querySelector('[data-action="audio"]').addEventListener('click', (e) => {
           e.stopPropagation();
           reelMenu.style.display = 'none';
           startBackendDownload({
@@ -478,7 +492,7 @@
         });
 
         // Full backend download
-        reelMenu.querySelector('#ytdl-ig-reel-backend').addEventListener('click', (e) => {
+        reelMenu.querySelector('[data-action="backend"]').addEventListener('click', (e) => {
           e.stopPropagation();
           reelMenu.style.display = 'none';
           startBackendDownload({
@@ -535,7 +549,7 @@
         const videoEl = article.querySelector('video');
         const imgEls = article.querySelectorAll('img[src*="cdninstagram"], img[src*="fbcdn"], img[srcset]');
 
-        postMenu.innerHTML = '';
+        postMenu.replaceChildren();
 
         if (videoEl) {
           const directBtn = document.createElement('button');
@@ -546,13 +560,7 @@
             postMenu.style.display = 'none';
             const vSrc = videoEl.currentSrc || videoEl.src;
             if (vSrc && !vSrc.startsWith('blob:')) {
-              showToast('Descargando video directamente...', 'info', 2500);
-              chrome.runtime.sendMessage({
-                type: 'DOWNLOAD_FILE',
-                url: vSrc,
-                fileName: `instagram_video_${Date.now()}.mp4`,
-                saveAs: false
-              });
+              downloadFileDirect(vSrc, `instagram_video_${Date.now()}.mp4`, 'Descargando video directamente...');
             } else {
               startBackendDownload({
                 url: window.location.href,
@@ -668,15 +676,15 @@
         reelMenu.className = 'ytdl-fb-menu';
         reelMenu.style.display = 'none';
         reelMenu.innerHTML = `
-          <button class="ytdl-menu-item" id="ytdl-fb-reel-direct">
+          <button class="ytdl-menu-item" data-action="direct">
             <span class="icon">⚡</span>
             <span>Video MP4 (Directo HD)</span>
           </button>
-          <button class="ytdl-menu-item" id="ytdl-fb-reel-backend">
+          <button class="ytdl-menu-item" data-action="backend">
             <span class="icon">📹</span>
             <span>Video MP4 (Backend)</span>
           </button>
-          <button class="ytdl-menu-item" id="ytdl-fb-reel-audio">
+          <button class="ytdl-menu-item" data-action="audio">
             <span class="icon">🎵</span>
             <span>Audio MP3 (Backend)</span>
           </button>
@@ -697,18 +705,12 @@
         };
 
         // Direct Download
-        reelMenu.querySelector('#ytdl-fb-reel-direct').addEventListener('click', (e) => {
+        reelMenu.querySelector('[data-action="direct"]').addEventListener('click', (e) => {
           e.stopPropagation();
           reelMenu.style.display = 'none';
           const videoSrc = getFbVideoSrc();
           if (videoSrc && !videoSrc.startsWith('blob:')) {
-            showToast('Descargando Reel directamente...', 'info', 2500);
-            chrome.runtime.sendMessage({
-              type: 'DOWNLOAD_FILE',
-              url: videoSrc,
-              fileName: `facebook_reel_${Date.now()}.mp4`,
-              saveAs: false
-            });
+            downloadFileDirect(videoSrc, `facebook_reel_${Date.now()}.mp4`, 'Descargando Reel directamente...');
           } else {
             showToast('Procesando video vía backend...', 'info', 2500);
             startBackendDownload({
@@ -722,7 +724,7 @@
         });
 
         // Backend Video
-        reelMenu.querySelector('#ytdl-fb-reel-backend').addEventListener('click', (e) => {
+        reelMenu.querySelector('[data-action="backend"]').addEventListener('click', (e) => {
           e.stopPropagation();
           reelMenu.style.display = 'none';
           startBackendDownload({
@@ -735,7 +737,7 @@
         });
 
         // Backend Audio
-        reelMenu.querySelector('#ytdl-fb-reel-audio').addEventListener('click', (e) => {
+        reelMenu.querySelector('[data-action="audio"]').addEventListener('click', (e) => {
           e.stopPropagation();
           reelMenu.style.display = 'none';
           startBackendDownload({
@@ -783,15 +785,15 @@
       fbMenu.className = 'ytdl-fb-menu';
       fbMenu.style.display = 'none';
       fbMenu.innerHTML = `
-        <button class="ytdl-menu-item" id="ytdl-fb-post-direct">
+        <button class="ytdl-menu-item" data-action="direct">
           <span class="icon">⚡</span>
           <span>Descarga Rápida (Directo)</span>
         </button>
-        <button class="ytdl-menu-item" id="ytdl-fb-post-backend">
+        <button class="ytdl-menu-item" data-action="backend">
           <span class="icon">📹</span>
           <span>Video MP4 HD (Backend)</span>
         </button>
-        <button class="ytdl-menu-item" id="ytdl-fb-post-audio">
+        <button class="ytdl-menu-item" data-action="audio">
           <span class="icon">🎵</span>
           <span>Audio MP3 (Backend)</span>
         </button>
@@ -814,18 +816,12 @@
       };
 
       // Direct download
-      fbMenu.querySelector('#ytdl-fb-post-direct').addEventListener('click', (e) => {
+      fbMenu.querySelector('[data-action="direct"]').addEventListener('click', (e) => {
         e.stopPropagation();
         fbMenu.style.display = 'none';
         const vSrc = videoEl.currentSrc || videoEl.src;
         if (vSrc && !vSrc.startsWith('blob:')) {
-          showToast('Descargando video directamente...', 'info', 2500);
-          chrome.runtime.sendMessage({
-            type: 'DOWNLOAD_FILE',
-            url: vSrc,
-            fileName: `facebook_video_${Date.now()}.mp4`,
-            saveAs: false
-          });
+          downloadFileDirect(vSrc, `facebook_video_${Date.now()}.mp4`, 'Descargando video directamente...');
         } else {
           startBackendDownload({
             url: getTargetUrl(),
@@ -838,7 +834,7 @@
       });
 
       // Backend download
-      fbMenu.querySelector('#ytdl-fb-post-backend').addEventListener('click', (e) => {
+      fbMenu.querySelector('[data-action="backend"]').addEventListener('click', (e) => {
         e.stopPropagation();
         fbMenu.style.display = 'none';
         startBackendDownload({
@@ -851,7 +847,7 @@
       });
 
       // Audio download
-      fbMenu.querySelector('#ytdl-fb-post-audio').addEventListener('click', (e) => {
+      fbMenu.querySelector('[data-action="audio"]').addEventListener('click', (e) => {
         e.stopPropagation();
         fbMenu.style.display = 'none';
         startBackendDownload({
@@ -876,7 +872,7 @@
     const host = window.location.hostname;
 
     if (host.includes('youtube.com')) {
-      if (window.location.pathname.startsWith('/watch')) {
+      if (window.location.pathname.startsWith('/watch') || window.location.pathname.startsWith('/live')) {
         injectYouTubeWatchButton();
       } else if (window.location.pathname.startsWith('/shorts')) {
         injectYouTubeShortsButton();
