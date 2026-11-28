@@ -23,7 +23,9 @@ try {
 // Configuration
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = parseInt(process.env.PORT, 10) || 23458;
+const AUTH_TOKEN = (process.env.AUTH_TOKEN || '').trim();
 const DOWNLOADS_DIR = path.resolve(__dirname, process.env.DOWNLOADS_DIR || 'downloads');
+const PUBLIC_DIR = path.join(__dirname, 'public');
 const DEBUG = process.env.DEBUG === 'true' || process.env.DEBUG === '1';
 const DEBUG_LEVEL = (process.env.DEBUG_LEVEL || 'verbose').toLowerCase();
 const PLAYER_CLIENTS = process.env.YTDLP_PLAYER_CLIENTS || 'android,ios,web';
@@ -93,14 +95,36 @@ const logger = {
 // Express App
 const app = express();
 
-function isAllowedOrigin(origin) {
+function isAllowedOrigin(origin, reqHost = '') {
   if (!origin) return true; // Non-browser clients (curl, chrome.downloads, etc.)
-  return (
+  if (
     origin.startsWith('chrome-extension://') ||
     origin.startsWith('brave-extension://') ||
     origin.startsWith('moz-extension://') ||
     /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)
-  );
+  ) {
+    return true;
+  }
+  if (reqHost) {
+    try {
+      return new URL(origin).host === reqHost;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function isAuthorizedRequest(req) {
+  if (!AUTH_TOKEN) return true;
+  const authHeader = req.get('authorization') || '';
+  const bearer = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  const candidate = bearer || queryToken;
+  if (!candidate) return false;
+  const a = Buffer.from(candidate);
+  const b = Buffer.from(AUTH_TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
 app.use((req, res, next) => {
@@ -108,21 +132,27 @@ app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
   }
   const origin = req.get('origin');
-  if (origin && !isAllowedOrigin(origin)) {
+  if (origin && !isAllowedOrigin(origin, req.get('host'))) {
     logger.warn('CORS', `Origen bloqueado (${req.method} ${req.path}): ${origin}`);
     return res.status(403).json({ error: 'Origen no permitido.' });
   }
   next();
 });
 
-app.use(cors({
-  origin(origin, callback) {
-    callback(null, isAllowedOrigin(origin));
-  },
-  methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization']
+app.use(cors((req, callback) => {
+  const origin = req.get('origin');
+  callback(null, {
+    origin: isAllowedOrigin(origin, req.get('host')),
+    methods: ['GET', 'POST', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization']
+  });
 }));
 app.use(express.json());
+
+// Static Remote Web Dashboard (served before AUTH_TOKEN API guard)
+if (fs.existsSync(PUBLIC_DIR)) {
+  app.use(express.static(PUBLIC_DIR));
+}
 
 // Request logger middleware (when DEBUG is true)
 app.use((req, res, next) => {
@@ -221,6 +251,7 @@ function buildBaseYtdlpArgs(targetUrl = '') {
 function serializeJobState(job) {
   return {
     jobId: job.id,
+    title: job.title,
     status: job.status,
     percent: job.percent,
     speed: job.speed,
@@ -338,12 +369,23 @@ runStorageSweeper();
 setInterval(runStorageSweeper, 60 * 1000);
 
 // -------------------------------------------------------------
-// 1. Health check & system diagnostics
+// 1. Health check & system diagnostics + Optional Auth Guard
 // -------------------------------------------------------------
 app.get('/api/health', (req, res) => {
+  const authorized = isAuthorizedRequest(req);
+  if (AUTH_TOKEN && !authorized) {
+    return res.json({
+      status: 'ok',
+      version: '1.0.0',
+      authRequired: true,
+      timestamp: new Date().toISOString()
+    });
+  }
+
   res.json({
     status: 'ok',
     version: '1.0.0',
+    authRequired: Boolean(AUTH_TOKEN),
     debugMode: DEBUG,
     debugLevel: DEBUG_LEVEL,
     playerClients: PLAYER_CLIENTS,
@@ -352,6 +394,17 @@ app.get('/api/health', (req, res) => {
     downloadsCount: fs.existsSync(DOWNLOADS_DIR) ? fs.readdirSync(DOWNLOADS_DIR).length : 0,
     activeJobs: Array.from(jobs.values()).filter(j => ['queued', 'downloading', 'converting'].includes(j.status)).length
   });
+});
+
+app.use('/api', (req, res, next) => {
+  if (!isAuthorizedRequest(req)) {
+    return res.status(401).json({ error: 'Token de acceso requerido o inválido.' });
+  }
+  next();
+});
+
+app.get('/api/auth/verify', (req, res) => {
+  res.json({ ok: true, authRequired: Boolean(AUTH_TOKEN) });
 });
 
 // -------------------------------------------------------------
@@ -576,6 +629,10 @@ app.post('/api/download', (req, res) => {
     '--no-playlist'
   ];
 
+  if (!title) {
+    args.push('--no-simulate', '--print', 'before_dl:META_TITLE:%(title)s');
+  }
+
   if (isAudio) {
     // Robust audio format specification that works across all YouTube clients
     args.push('-f', 'ba/b');
@@ -662,7 +719,14 @@ app.post('/api/download', (req, res) => {
         logger.debug('YTDLP-OUT', `[Job ${jobId.slice(0, 8)}] ${trimmed}`);
       }
 
-      if (trimmed.startsWith('PROGRESS:')) {
+      if (trimmed.startsWith('META_TITLE:')) {
+        const extractedTitle = trimmed.slice(11).trim();
+        if (extractedTitle && extractedTitle !== 'NA') {
+          job.title = extractedTitle;
+          job.fileName = `${sanitizeFileName(extractedTitle)}.${targetExt}`;
+          notifyJobListeners(job);
+        }
+      } else if (trimmed.startsWith('PROGRESS:')) {
         const parts = trimmed.slice(9).split('|');
         const pctRaw = parts[0]?.replace('%', '').trim();
         const speed = parts[1]?.trim() || '--';
@@ -787,7 +851,7 @@ app.get('/api/progress/:jobId', (req, res) => {
     'Cache-Control': 'no-cache',
     'Connection': 'keep-alive'
   };
-  if (reqOrigin && isAllowedOrigin(reqOrigin)) {
+  if (reqOrigin && isAllowedOrigin(reqOrigin, req.get('host'))) {
     headers['Access-Control-Allow-Origin'] = reqOrigin;
     headers['Vary'] = 'Origin';
   }
@@ -898,6 +962,12 @@ app.get('/api/history', (req, res) => {
       format: j.format,
       quality: j.quality,
       status: j.status,
+      percent: j.percent,
+      speed: j.speed,
+      eta: j.eta,
+      stageMessage: j.stageMessage,
+      error: j.error || null,
+      url: j.url,
       fileSize: j.status === 'expired' ? `Expirado (>${FILE_TTL_MINUTES}m)` : j.fileSize,
       fileName: j.fileName,
       createdAt: j.createdAt,
@@ -919,6 +989,8 @@ server.listen({ port: PORT, host: HOST }, () => {
   console.log(`\n======================================================`);
   console.log(`🚀 YouTube Downloader Backend`);
   console.log(`👉 Escuchando en: http://${HOST}:${PORT} (y http://localhost:${PORT})`);
+  console.log(`🌐 Dashboard remoto: http://${HOST === '0.0.0.0' ? 'localhost' : HOST}:${PORT}/`);
+  console.log(`🔒 Auth Token: ${AUTH_TOKEN ? '\x1b[32mACTIVADO\x1b[0m' : '\x1b[33mDESACTIVADO\x1b[0m'}`);
   console.log(`📁 Carpeta de descargas: ${DOWNLOADS_DIR}`);
   console.log(`⏱️  Retención de archivos (TTL): \x1b[33m${FILE_TTL_MINUTES} minutos\x1b[0m`);
   console.log(`🛠️  Modo de Depuración (DEBUG): ${DEBUG ? '\x1b[32mACTIVADO (verbose)\x1b[0m' : '\x1b[33mDESACTIVADO\x1b[0m'}`);

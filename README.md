@@ -44,9 +44,16 @@ En Windows, ejecuta [`install.bat`](./install.bat) (configura inicio automático
 
 #### Configuración (`.env`)
 
-Copia `.env.example` como `.env` para personalizar `PORT`, `DOWNLOADS_DIR`, `FILE_TTL_MINUTES`, `DEBUG`, `YTDLP_PLAYER_CLIENTS` o cookies (`YTDLP_COOKIES_BROWSER`, `YTDLP_COOKIE_FILE`).
+Copia `.env.example` como `.env` para personalizar `PORT`, `HOST`, `AUTH_TOKEN`, `DOWNLOADS_DIR`, `FILE_TTL_MINUTES`, `DEBUG`, `YTDLP_PLAYER_CLIENTS` o cookies (`YTDLP_COOKIES_BROWSER`, `YTDLP_COOKIE_FILE`).
 
-#### Cargar la extensión en Chrome
+#### Dashboard web remoto
+
+El propio servidor backend incluye un dashboard web responsive en `http://localhost:23458/` (carpeta [`public/`](./public)) para pegar uno o varios enlaces y descargar directamente desde otro dispositivo (móvil, tablet o PC en la misma red/Tailscale):
+
+- Para habilitar acceso desde otros equipos, configura `HOST=0.0.0.0` en `.env` y reinicia el servicio.
+- Para proteger el acceso remoto, define `AUTH_TOKEN=tu-clave-secreta` en `.env` (cuando está vacío no solicita contraseña).
+
+#### Cargar la extensión en Chrome/Brave
 
 1. Abre `chrome://extensions/` y activa **Modo de desarrollador**.
 2. Haz clic en **Cargar descomprimida** y selecciona la carpeta `extension/`.

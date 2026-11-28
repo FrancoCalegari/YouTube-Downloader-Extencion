@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="dark light">
+  <title>YT Downloader Pro — Dashboard Remoto</title>
+  <link rel="stylesheet" href="/dashboard.css">
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22">
+            <path fill="#ffffff" d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/>
+          </svg>
+        </div>
+        <div class="brand-copy">
+          <div class="brand-title-row">
+            <h1>YT Downloader</h1>
+            <span class="badge-pro">REMOTE</span>
+          </div>
+          <p class="brand-sub">YouTube · Shorts · Instagram · Facebook</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div class="status-pill" id="serverStatusPill" role="status" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="serverStatusText">Conectando...</span>
+        </div>
+        <button type="button" class="btn-ghost" id="authLogoutBtn" hidden>Cerrar sesión</button>
+      </div>
+    </header>
+
+    <main class="dashboard-grid">
+      <!-- Left Column: Link Input & Download Form -->
+      <section class="panel" aria-labelledby="composer-heading">
+        <div class="panel-header">
+          <h2 id="composer-heading">Nueva descarga</h2>
+          <span class="ttl-chip" id="ttlChip">TTL: -- min</span>
+        </div>
+
+        <form id="downloadForm" novalidate>
+          <div class="field-block">
+            <div class="label-row">
+              <label for="urlsInput">Pega uno o varios enlaces (uno por línea) <span aria-hidden="true">*</span></label>
+              <span class="count-chip" id="urlCountChip" hidden>0 enlaces</span>
+            </div>
+            <textarea
+              id="urlsInput"
+              name="urls"
+              rows="3"
+              required
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              enterkeyhint="done"
+              aria-describedby="urlsHint"
+              placeholder="https://www.youtube.com/watch?v=...&#10;https://www.instagram.com/reel/..."
+            ></textarea>
+            <p class="field-hint" id="urlsHint">
+              Admite YouTube (watch, Shorts, Live), Instagram y Facebook. Pulsa <kbd>Ctrl</kbd>+<kbd>Enter</kbd> para iniciar.
+            </p>
+          </div>
+
+          <div class="quick-actions-row">
+            <button type="button" class="btn-secondary" id="pasteBtn">Pegar del portapapeles</button>
+            <button type="button" class="btn-secondary" id="analyzeBtn">Analizar enlace</button>
+            <button type="button" class="btn-ghost" id="clearBtn">Limpiar</button>
+          </div>
+
+          <!-- Single Video Preview -->
+          <div class="preview-card" id="previewCard" hidden>
+            <div class="preview-thumb-wrap">
+              <img id="previewThumb" src="" alt="Miniatura del video">
+              <span class="preview-duration" id="previewDuration">0:00</span>
+            </div>
+            <div class="preview-meta">
+              <h3 id="previewTitle">Título</h3>
+              <p id="previewUploader">Canal</p>
+            </div>
+          </div>
+
+          <fieldset class="mode-fieldset">
+            <legend>Formato de salida</legend>
+            <div class="radio-segment">
+              <label class="radio-option">
+                <input type="radio" name="downloadType" value="video" checked>
+                <span>Video (MP4 / MKV / WEBM)</span>
+              </label>
+              <label class="radio-option">
+                <input type="radio" name="downloadType" value="audio">
+                <span>Audio (MP3 / M4A / FLAC / WAV)</span>
+              </label>
+            </div>
+          </fieldset>
+
+          <div class="options-grid" id="videoOptions">
+            <div class="field-block">
+              <label for="videoQuality">Calidad / Resolución</label>
+              <select id="videoQuality" name="videoQuality">
+                <option value="best">Mejor disponible (Auto)</option>
+                <option value="2160p">2160p (4K UHD)</option>
+                <option value="1440p">1440p (2K QHD)</option>
+                <option value="1080p">1080p (Full HD)</option>
+                <option value="720p">720p (HD)</option>
+                <option value="480p">480p (SD)</option>
+                <option value="360p">360p (Baja)</option>
+              </select>
+            </div>
+
+            <div class="field-block">
+              <label for="videoFormat">Contenedor</label>
+              <select id="videoFormat" name="videoFormat">
+                <option value="mp4">MP4 (Universal)</option>
+                <option value="mkv">MKV (Alta calidad)</option>
+                <option value="webm">WEBM (VP9 / Opus)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="options-grid" id="audioOptions" hidden>
+            <div class="field-block">
+              <label for="audioFormat">Formato de audio</label>
+              <select id="audioFormat" name="audioFormat">
+                <option value="mp3">MP3 (Universal)</option>
+                <option value="m4a">M4A (AAC)</option>
+                <option value="wav">WAV (Sin compresión)</option>
+                <option value="flac">FLAC (Lossless)</option>
+                <option value="opus">OPUS (Alta eficiencia)</option>
+              </select>
+            </div>
+
+            <div class="field-block">
+              <label for="audioBitrate">Calidad / Bitrate</label>
+              <select id="audioBitrate" name="audioBitrate">
+                <option value="320k">320 kbps (Máxima fidelidad)</option>
+                <option value="256k">256 kbps (Muy alta)</option>
+                <option value="192k" selected>192 kbps (Recomendada)</option>
+                <option value="128k">128 kbps (Ligero)</option>
+                <option value="64k">64 kbps (Voz)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="checkbox-row">
+            <input type="checkbox" id="autoDownloadCheck" name="autoDownload" checked>
+            <label for="autoDownloadCheck">Descargar automáticamente al dispositivo cuando esté listo</label>
+          </div>
+
+          <div id="statusBanner" class="status-banner" role="status" aria-live="polite" hidden></div>
+
+          <button type="submit" class="btn-primary" id="submitBtn">
+            <span id="submitBtnText">Iniciar descarga</span>
+          </button>
+        </form>
+
+        <details class="remote-tip">
+          <summary>Configuración para acceso remoto (LAN / Tailscale / Móvil)</summary>
+          <p>
+            Por defecto el backend escucha solo en local (<code>127.0.0.1</code>). Para acceder desde otro dispositivo de tu red, configura <code>HOST=0.0.0.0</code> y define un <code>AUTH_TOKEN</code> en el archivo <code>.env</code>, luego reinicia el servicio.
+          </p>
+        </details>
+      </section>
+
+      <!-- Right Column: Live Queue & History -->
+      <section class="panel" aria-labelledby="jobs-heading">
+        <div class="panel-header">
+          <h2 id="jobs-heading">Descargas en curso e historial</h2>
+          <button type="button" class="btn-ghost" id="refreshJobsBtn">Actualizar</button>
+        </div>
+
+        <div id="jobsEmpty" class="empty-state">
+          <p>Aún no hay descargas en esta sesión.</p>
+          <p class="empty-sub">Pega un enlace a la izquierda para empezar.</p>
+        </div>
+
+        <div id="jobsList" class="jobs-list" aria-live="polite"></div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Optional Auth Token Modal -->
+  <dialog id="authDialog" class="auth-dialog" aria-labelledby="authHeading">
+    <form id="authForm" method="dialog">
+      <h2 id="authHeading">Acceso protegido</h2>
+      <p class="auth-copy">Este servidor tiene habilitado <code>AUTH_TOKEN</code>. Ingresa tu token para continuar.</p>
+
+      <div class="field-block">
+        <label for="tokenInput">Token de acceso</label>
+        <div class="password-row">
+          <input
+            type="password"
+            id="tokenInput"
+            name="token"
+            required
+            autocomplete="current-password"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+          >
+          <button type="button" class="btn-secondary" id="toggleTokenBtn" aria-pressed="false">Mostrar</button>
+        </div>
+      </div>
+
+      <p id="authError" class="auth-error" role="alert" hidden></p>
+
+      <div class="auth-actions">
+        <button type="submit" class="btn-primary" id="authSubmitBtn">Desbloquear</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/dashboard.js"></script>
+</body>
+</html>
