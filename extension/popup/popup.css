@@ -892,4 +892,178 @@ body {
   background: rgba(16, 185, 129, 0.1);
 }
 
+/* ---------------- Header Actions & Remote Settings Panel ---------------- */
+[hidden] {
+  display: none !important;
+}
+
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.settings-toggle-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-full);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-main);
+  font-size: 13px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.settings-toggle-btn:hover,
+.settings-toggle-btn[aria-expanded="true"] {
+  border-color: var(--border-hover);
+  background: var(--bg-surface-hover);
+}
+
+.settings-panel {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  box-shadow: var(--shadow-card);
+}
+
+.settings-panel form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.settings-header h3 {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-main);
+}
+
+.settings-mode-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: var(--radius-full);
+  background: rgba(139, 92, 246, 0.16);
+  color: #c4b5fd;
+  border: 1px solid rgba(139, 92, 246, 0.35);
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-field label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.settings-field input {
+  width: 100%;
+  background: #101219;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-main);
+  font-size: 12px;
+  padding: 7px 9px;
+  outline: none;
+}
+
+.settings-field input:focus {
+  border-color: var(--accent-purple);
+}
+
+.settings-token-row {
+  display: flex;
+  gap: 6px;
+}
+
+.settings-token-row input {
+  flex: 1;
+}
+
+.btn-token-toggle {
+  background: var(--bg-surface-hover);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  color: var(--text-main);
+  padding: 0 9px;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.settings-feedback {
+  font-size: 11px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-main);
+}
+
+.settings-feedback.error {
+  background: rgba(239, 68, 68, 0.14);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.settings-feedback.success {
+  background: rgba(16, 185, 129, 0.14);
+  color: #6ee7b7;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.btn-primary-sm,
+.btn-secondary-sm,
+.btn-config-remote {
+  border-radius: var(--radius-sm);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 6px 10px;
+  cursor: pointer;
+  border: none;
+}
+
+.btn-primary-sm {
+  background: var(--accent-red);
+  color: #ffffff;
+}
+
+.btn-primary-sm:hover {
+  background: var(--accent-red-hover);
+}
+
+.btn-secondary-sm,
+.btn-config-remote {
+  background: var(--bg-surface-hover);
+  color: var(--text-main);
+  border: 1px solid var(--border-subtle);
+}
+
+.offline-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+
 

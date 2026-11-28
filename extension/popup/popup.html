@@ -22,24 +22,78 @@
         </div>
       </div>
 
-      <div class="status-indicator" id="statusPill" title="Estado de la conexión con el backend Node">
-        <span class="status-dot"></span>
-        <span class="status-label" id="statusLabel">Conectando...</span>
+      <div class="header-actions">
+        <div class="status-indicator" id="statusPill" title="Estado de la conexión con el backend">
+          <span class="status-dot"></span>
+          <span class="status-label" id="statusLabel">Conectando...</span>
+        </div>
+        <button type="button" class="settings-toggle-btn" id="toggleSettingsBtn" title="Configurar servidor remoto" aria-expanded="false" aria-controls="settingsPanel">⚙️</button>
       </div>
     </header>
+
+    <!-- Backend Settings Panel (Local or Remote) -->
+    <section class="settings-panel" id="settingsPanel" hidden aria-label="Configuración del servidor">
+      <form id="settingsForm" novalidate>
+        <div class="settings-header">
+          <h3>Conexión al Backend</h3>
+          <span class="settings-mode-badge" id="backendModeBadge">Local</span>
+        </div>
+
+        <div class="settings-field">
+          <label for="serverUrlInput">URL del servidor (local o remoto)</label>
+          <input
+            type="url"
+            id="serverUrlInput"
+            name="serverUrl"
+            placeholder="http://localhost:23458 o https://mi-servidor:23458"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            required
+          >
+        </div>
+
+        <div class="settings-field">
+          <label for="authTokenInput">Token de acceso (opcional, AUTH_TOKEN)</label>
+          <div class="settings-token-row">
+            <input
+              type="password"
+              id="authTokenInput"
+              name="authToken"
+              placeholder="Dejar vacío si no usa token"
+              autocomplete="current-password"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+            >
+            <button type="button" class="btn-token-toggle" id="toggleTokenVisibilityBtn" aria-pressed="false" title="Mostrar u ocultar token">👁️</button>
+          </div>
+        </div>
+
+        <p class="settings-feedback" id="settingsFeedback" role="status" aria-live="polite" hidden></p>
+
+        <div class="settings-actions">
+          <button type="button" class="btn-secondary-sm" id="resetLocalBtn">Usar local</button>
+          <button type="submit" class="btn-primary-sm" id="saveSettingsBtn">Conectar y guardar</button>
+        </div>
+      </form>
+    </section>
 
     <!-- Offline Warning Card (Hidden when connected) -->
     <div class="offline-card" id="offlineCard" style="display: none;">
       <div class="offline-icon">⚠️</div>
       <div class="offline-info">
-        <h3>Servidor Node desconectado (Puerto 23458)</h3>
-        <p>Inicia el servicio del sistema o ejecuta en terminal:</p>
-        <div class="command-box">
+        <h3 id="offlineTitle">Servidor Node desconectado (Puerto 23458)</h3>
+        <p id="offlineDesc">Inicia el servicio del sistema o ejecuta en terminal:</p>
+        <div class="command-box" id="offlineCommandBox">
           <code>npm start</code>
-          <button id="copyCmdBtn" title="Copiar comando">📋</button>
+          <button type="button" id="copyCmdBtn" title="Copiar comando">📋</button>
         </div>
       </div>
-      <button class="btn-retry" id="btnRetryConnection">Reintentar</button>
+      <div class="offline-actions">
+        <button type="button" class="btn-retry" id="btnRetryConnection">Reintentar</button>
+        <button type="button" class="btn-config-remote" id="btnOpenSettingsFromOffline">Configurar</button>
+      </div>
     </div>
 
     <!-- URL Input Bar -->

@@ -55,8 +55,9 @@ El propio servidor backend incluye un dashboard web responsive en `http://localh
 
 #### Cargar la extensión en Chrome/Brave
 
-1. Abre `chrome://extensions/` y activa **Modo de desarrollador**.
+1. Abre `chrome://extensions/` (o `brave://extensions/`) y activa **Modo de desarrollador**.
 2. Haz clic en **Cargar descomprimida** y selecciona la carpeta `extension/`.
+3. *(Opcional — backend remoto)* Pulsa el icono **⚙️** en el popup de la extensión para indicar la URL del servidor remoto (por ejemplo `http://192.168.1.50:23458` o `https://tu-servidor:23458`) y su `AUTH_TOKEN`. La extensión pedirá permiso únicamente para ese origen.
 
 ---
 

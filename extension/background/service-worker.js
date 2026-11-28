@@ -1,11 +1,12 @@
 /**
  * YouTube Downloader & Converter Pro - Background Service Worker
  * Manifest V3 compliant (ephemeral, state persisted in chrome.storage.local)
- * Handles backend communication, download streams, badges, and Chrome downloads API.
+ * Supports both local (127.0.0.1/localhost) and authenticated remote backends.
  */
 
 const DEFAULT_SETTINGS = {
   serverUrl: 'http://localhost:23458',
+  authToken: '',
   preferredType: 'video',
   preferredVideoQuality: 'best',
   preferredVideoFormat: 'mp4',
@@ -16,17 +17,64 @@ const DEFAULT_SETTINGS = {
 
 const CLEAR_BADGE_ALARM = 'ytdl-clear-badge';
 const TERMINAL_STATUSES = new Set(['ready', 'error', 'cancelled', 'expired']);
-
 const LEGACY_PORT_3000_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]):3000\/?$/i;
+
+function normalizeServerUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return '';
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.origin === 'null' || !['http:', 'https:'].includes(parsed.protocol)) {
+      return '';
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin}${cleanPath}`;
+  } catch {
+    return '';
+  }
+}
+
+function isLoopbackServerUrl(rawUrl) {
+  try {
+    const { hostname } = new URL(rawUrl);
+    return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '::1' || hostname === '[::1]';
+  } catch {
+    return false;
+  }
+}
+
+function buildAuthHeaders(authToken) {
+  return authToken ? { Authorization: `Bearer ${authToken}` } : {};
+}
+
+function withQueryToken(urlString, authToken) {
+  if (!authToken) return urlString;
+  const sep = urlString.includes('?') ? '&' : '?';
+  return `${urlString}${sep}token=${encodeURIComponent(authToken)}`;
+}
 
 async function getSettings() {
   const { settings } = await chrome.storage.local.get('settings');
   const merged = { ...DEFAULT_SETTINGS, ...(settings || {}) };
+  let needsSave = false;
+
   if (!merged.serverUrl || LEGACY_PORT_3000_RE.test(merged.serverUrl)) {
     merged.serverUrl = DEFAULT_SETTINGS.serverUrl;
-    if (settings && LEGACY_PORT_3000_RE.test(settings.serverUrl || '')) {
-      await chrome.storage.local.set({ settings: merged });
+    needsSave = Boolean(settings);
+  } else {
+    const normalized = normalizeServerUrl(merged.serverUrl);
+    if (!normalized) {
+      merged.serverUrl = DEFAULT_SETTINGS.serverUrl;
+      needsSave = Boolean(settings);
+    } else if (normalized !== merged.serverUrl) {
+      merged.serverUrl = normalized;
+      needsSave = Boolean(settings);
     }
+  }
+
+  merged.authToken = typeof merged.authToken === 'string' ? merged.authToken.trim() : '';
+
+  if (needsSave) {
+    await chrome.storage.local.set({ settings: merged });
   }
   return merged;
 }
@@ -41,7 +89,7 @@ chrome.runtime.onInstalled.addListener(async (details) => {
   if (!current.settings) {
     await chrome.storage.local.set({ settings: DEFAULT_SETTINGS });
   } else {
-    await getSettings(); // Migrates legacy port 3000 -> 23458
+    await getSettings();
   }
   console.log('YouTube Downloader extension installed/updated:', details.reason);
 });
@@ -72,31 +120,52 @@ async function setBadge(text, color = '#FF0033') {
   }
 }
 
-async function resolveWorkingServerUrl(preferredUrl) {
-  const candidates = new Set([preferredUrl]);
-  if (preferredUrl.includes('localhost')) {
-    candidates.add(preferredUrl.replace('localhost', '127.0.0.1'));
-  } else if (preferredUrl.includes('127.0.0.1')) {
-    candidates.add(preferredUrl.replace('127.0.0.1', 'localhost'));
+async function resolveWorkingServerUrl(preferredUrl, authToken = '') {
+  const normalized = normalizeServerUrl(preferredUrl) || DEFAULT_SETTINGS.serverUrl;
+  const candidates = new Set([normalized]);
+
+  // Only do localhost <-> 127.0.0.1 fallback for loopback URLs (never mask an offline remote server)
+  if (isLoopbackServerUrl(normalized)) {
+    if (normalized.includes('localhost')) {
+      candidates.add(normalized.replace('localhost', '127.0.0.1'));
+    } else if (normalized.includes('127.0.0.1')) {
+      candidates.add(normalized.replace('127.0.0.1', 'localhost'));
+    }
+    candidates.add(DEFAULT_SETTINGS.serverUrl);
+    candidates.add('http://127.0.0.1:23458');
   }
-  candidates.add(DEFAULT_SETTINGS.serverUrl);
-  candidates.add('http://127.0.0.1:23458');
 
   for (const candidate of candidates) {
     try {
       const res = await fetch(`${candidate}/api/health`, {
         method: 'GET',
-        signal: AbortSignal.timeout(2500)
+        headers: buildAuthHeaders(authToken),
+        signal: AbortSignal.timeout(3000)
       });
-      if (res.ok) {
-        const data = await res.json().catch(() => ({}));
-        return { online: true, url: candidate, data };
+      if (!res.ok) continue;
+      const data = await res.json().catch(() => ({}));
+
+      if (data.authRequired) {
+        if (!authToken) {
+          return { online: false, authError: true, url: candidate, data };
+        }
+        const verifyRes = await fetch(`${candidate}/api/auth/verify`, {
+          method: 'GET',
+          headers: buildAuthHeaders(authToken),
+          signal: AbortSignal.timeout(3000)
+        });
+        if (!verifyRes.ok) {
+          return { online: false, authError: true, url: candidate, data };
+        }
       }
+
+      return { online: true, authError: false, url: candidate, data };
     } catch {
       // Try next candidate
     }
   }
-  return { online: false, url: preferredUrl, data: null };
+
+  return { online: false, authError: false, url: normalized, data: null };
 }
 
 // Show notification helper
@@ -111,9 +180,11 @@ function showNotification(title, message) {
 }
 
 // Stream and track job progress from backend
-async function trackJobSSE(jobId, tabId, meta, serverUrl) {
+async function trackJobSSE(jobId, tabId, meta, serverUrl, authToken = '') {
   try {
-    const response = await fetch(`${serverUrl}/api/progress/${jobId}`);
+    const response = await fetch(withQueryToken(`${serverUrl}/api/progress/${jobId}`, authToken), {
+      headers: buildAuthHeaders(authToken)
+    });
     if (!response.ok || !response.body) return;
 
     const reader = response.body.getReader();
@@ -128,7 +199,7 @@ async function trackJobSSE(jobId, tabId, meta, serverUrl) {
         if (trimmed.startsWith('data:')) {
           try {
             const data = JSON.parse(trimmed.replace(/^data:\s*/, ''));
-            await handleJobProgressUpdate(data, tabId, meta, serverUrl);
+            await handleJobProgressUpdate(data, tabId, meta, serverUrl, authToken);
             if (TERMINAL_STATUSES.has(data.status)) {
               return true;
             }
@@ -179,12 +250,13 @@ function triggerChromeDownload(downloadUrl, fileName, saveAs = false) {
   });
 }
 
-async function handleJobProgressUpdate(data, tabId, meta, serverUrl) {
+async function handleJobProgressUpdate(data, tabId, meta, serverUrl, authToken = '') {
   const pct = Math.round(data.percent || 0);
   const isReady = data.status === 'ready';
 
   await saveActiveJob({
     ...data,
+    serverUrl,
     type: meta.type || 'video',
     format: meta.format || 'mp4',
     title: meta.title || data.fileName || 'Descarga',
@@ -213,7 +285,7 @@ async function handleJobProgressUpdate(data, tabId, meta, serverUrl) {
     await setBadge('CONV', '#7928CA');
   } else if (isReady) {
     await setBadge('✓', '#10B981');
-    const downloadUrl = `${serverUrl}${data.downloadUrl}`;
+    const downloadUrl = withQueryToken(`${serverUrl}${data.downloadUrl}`, authToken);
     const fileName = data.fileName || `${meta.title || 'media'}.${meta.format || 'mp4'}`;
 
     showNotification(
@@ -238,24 +310,58 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     try {
       const settings = await getSettings();
       const serverUrl = settings.serverUrl || DEFAULT_SETTINGS.serverUrl;
+      const authToken = settings.authToken || '';
 
       switch (message.type) {
         case 'CHECK_BACKEND': {
-          const check = await resolveWorkingServerUrl(serverUrl);
-          if (check.online) {
-            sendResponse({ success: true, online: true, data: check.data, serverUrl: check.url });
-          } else {
-            sendResponse({ success: false, online: false });
+          const check = await resolveWorkingServerUrl(serverUrl, authToken);
+          sendResponse({
+            success: check.online,
+            online: check.online,
+            authError: check.authError,
+            data: check.data,
+            serverUrl: check.url
+          });
+          break;
+        }
+
+        case 'TEST_BACKEND_CONNECTION': {
+          const candidateUrl = normalizeServerUrl(message.serverUrl || serverUrl);
+          if (!candidateUrl) {
+            sendResponse({ online: false, authError: false, error: 'URL inválida. Usa http:// o https://' });
+            break;
           }
+          const check = await resolveWorkingServerUrl(candidateUrl, (message.authToken || '').trim());
+          sendResponse({
+            online: check.online,
+            authError: check.authError,
+            serverUrl: check.url,
+            data: check.data
+          });
           break;
         }
 
         case 'START_BACKEND_DOWNLOAD': {
           try {
             const payload = message.payload || {};
-            const res = await fetch(`${serverUrl}/api/download`, {
+            const check = await resolveWorkingServerUrl(serverUrl, authToken);
+            if (!check.online) {
+              sendResponse({
+                success: false,
+                error: check.authError
+                  ? 'Token inválido o faltante. Configura AUTH_TOKEN en Ajustes (⚙️) de la extensión.'
+                  : 'No se pudo conectar con el backend configurado.'
+              });
+              break;
+            }
+
+            const activeUrl = check.url;
+            const res = await fetch(`${activeUrl}/api/download`, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                'Content-Type': 'application/json',
+                ...buildAuthHeaders(authToken)
+              },
               body: JSON.stringify({
                 url: payload.url,
                 type: payload.type,
@@ -267,13 +373,17 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
             if (!res.ok) {
               const errData = await res.json().catch(() => ({}));
-              sendResponse({ success: false, error: errData.error || 'No se pudo iniciar la descarga en el backend' });
+              const errorMsg = res.status === 401
+                ? 'Token inválido o faltante. Configura AUTH_TOKEN en Ajustes (⚙️).'
+                : (errData.error || 'No se pudo iniciar la descarga en el backend');
+              sendResponse({ success: false, error: errorMsg });
               break;
             }
 
             const { jobId } = await res.json();
             await saveActiveJob({
               jobId,
+              serverUrl: activeUrl,
               status: 'queued',
               percent: 0,
               speed: '--',
@@ -290,7 +400,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
             sendResponse({ success: true, jobId });
 
             const tabId = sender.tab ? sender.tab.id : null;
-            trackJobSSE(jobId, tabId, payload, serverUrl);
+            trackJobSSE(jobId, tabId, payload, activeUrl, authToken);
           } catch (err) {
             console.error('Error in START_BACKEND_DOWNLOAD:', err);
             sendResponse({ success: false, error: err.message });
@@ -305,9 +415,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
               sendResponse({ success: false, error: 'Missing jobId' });
               break;
             }
-            const res = await fetch(`${serverUrl}/api/cancel/${jobId}`, { method: 'POST' });
+            const { activeJob = null } = await chrome.storage.local.get('activeJob');
+            const targetUrl = activeJob?.serverUrl || serverUrl;
+            const res = await fetch(`${targetUrl}/api/cancel/${jobId}`, {
+              method: 'POST',
+              headers: buildAuthHeaders(authToken)
+            });
             await saveActiveJob({
               jobId,
+              serverUrl: targetUrl,
               status: 'cancelled',
               percent: 0,
               stageMessage: 'Descarga cancelada por el usuario.',
@@ -323,18 +439,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
         case 'GET_ACTIVE_JOB': {
           const { activeJob = null } = await chrome.storage.local.get('activeJob');
+          const targetUrl = activeJob?.serverUrl || serverUrl;
           if (activeJob && activeJob.jobId && (!TERMINAL_STATUSES.has(activeJob.status) || activeJob.status === 'ready')) {
             try {
-              const res = await fetch(`${serverUrl}/api/job/${activeJob.jobId}`, {
+              const res = await fetch(`${targetUrl}/api/job/${activeJob.jobId}`, {
+                headers: buildAuthHeaders(authToken),
                 signal: AbortSignal.timeout(2500)
               });
               if (res.ok) {
                 const fresh = await res.json();
-                const merged = { ...activeJob, ...fresh, updatedAt: Date.now() };
+                const merged = { ...activeJob, ...fresh, serverUrl: targetUrl, updatedAt: Date.now() };
                 if (fresh.status === 'ready' && !activeJob.autoSaved && fresh.downloadUrl) {
                   merged.autoSaved = true;
                   triggerChromeDownload(
-                    `${serverUrl}${fresh.downloadUrl}`,
+                    withQueryToken(`${targetUrl}${fresh.downloadUrl}`, authToken),
                     fresh.fileName || activeJob.fileName || 'media_download',
                     activeJob.saveAs
                   );
@@ -367,7 +485,19 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
 
         case 'SAVE_SETTINGS': {
-          const merged = { ...settings, ...(message.settings || {}) };
+          const incoming = { ...(message.settings || {}) };
+          if (typeof incoming.serverUrl === 'string') {
+            const normalized = normalizeServerUrl(incoming.serverUrl);
+            if (!normalized) {
+              sendResponse({ success: false, error: 'URL de servidor inválida.' });
+              break;
+            }
+            incoming.serverUrl = normalized;
+          }
+          if (typeof incoming.authToken === 'string') {
+            incoming.authToken = incoming.authToken.trim();
+          }
+          const merged = { ...settings, ...incoming };
           await chrome.storage.local.set({ settings: merged });
           sendResponse({ success: true, settings: merged });
           break;

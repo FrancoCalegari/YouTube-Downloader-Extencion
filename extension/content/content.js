@@ -89,7 +89,7 @@
   async function startBackendDownload({ url, type = 'video', format = 'mp4', quality = 'best', title }) {
     const isOnline = await checkBackend();
     if (!isOnline) {
-      showToast('Servidor Node.js desconectado (puerto 23458). Ejecuta "npm start" en el proyecto.', 'error', 5000);
+      showToast('Backend desconectado o sin autenticar. Revisa la configuración en la extensión.', 'error', 5000);
       return;
     }
 
