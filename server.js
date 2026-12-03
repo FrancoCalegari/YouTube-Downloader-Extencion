@@ -29,6 +29,7 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const DEBUG = process.env.DEBUG === 'true' || process.env.DEBUG === '1';
 const DEBUG_LEVEL = (process.env.DEBUG_LEVEL || 'verbose').toLowerCase();
 const PLAYER_CLIENTS = process.env.YTDLP_PLAYER_CLIENTS || 'android,ios,web';
+const TWITTER_API = (process.env.YTDLP_TWITTER_API || '').trim();
 const COOKIES_BROWSER = process.env.YTDLP_COOKIES_BROWSER || null;
 const COOKIE_FILE = process.env.YTDLP_COOKIE_FILE || null;
 const YTDLP_PATH = process.env.YTDLP_PATH || null;
@@ -221,8 +222,24 @@ function isFacebookUrl(rawUrl) {
   return /^(https?:\/\/)?((www|m|web)\.)?(facebook\.com\/(watch|reel|reels|share|.*videos?|video\.php)|fb\.watch\/)/i.test(rawUrl.trim());
 }
 
+function isTikTokUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  return /^(https?:\/\/)?((www|m)\.)?(tiktok\.com\/(@[\w.-]+\/(video|photo)\/\d+|t\/[\w-]+)|v[mt]\.tiktok\.com\/[\w-]+)/i.test(rawUrl.trim());
+}
+
+function isTwitterXUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  return /^(https?:\/\/)?((www|mobile)\.)?((x|twitter)\.com\/([\w.]+\/status\/\d+|i\/(status|broadcasts)\/[\w-]+)|t\.co\/[\w-]+)/i.test(rawUrl.trim());
+}
+
 function isValidVideoUrl(rawUrl) {
-  return isYouTubeUrl(rawUrl) || isInstagramUrl(rawUrl) || isFacebookUrl(rawUrl);
+  return (
+    isYouTubeUrl(rawUrl) ||
+    isInstagramUrl(rawUrl) ||
+    isFacebookUrl(rawUrl) ||
+    isTikTokUrl(rawUrl) ||
+    isTwitterXUrl(rawUrl)
+  );
 }
 
 // Build standard yt-dlp arguments with anti-403 configuration
@@ -235,6 +252,8 @@ function buildBaseYtdlpArgs(targetUrl = '') {
 
   if (isYouTubeUrl(targetUrl)) {
     args.push('--extractor-args', `youtube:player_client=${PLAYER_CLIENTS}`);
+  } else if (isTwitterXUrl(targetUrl) && TWITTER_API) {
+    args.push('--extractor-args', `twitter:api=${TWITTER_API}`);
   }
 
   if (COOKIE_FILE && fs.existsSync(COOKIE_FILE)) {
@@ -438,7 +457,7 @@ app.get('/api/info', async (req, res) => {
 
   const videoUrl = rawUrl.trim();
   if (!isValidVideoUrl(videoUrl)) {
-    return res.status(400).json({ error: 'URL no válida. Debe ser un enlace de YouTube, Instagram o Facebook válido.' });
+    return res.status(400).json({ error: 'URL no válida. Debe ser un enlace válido de YouTube, TikTok, X (Twitter), Instagram o Facebook.' });
   }
 
   logger.info('INFO', `Consultando metadatos para: ${videoUrl}`);
@@ -451,138 +470,164 @@ app.get('/api/info', async (req, res) => {
   }
 
   try {
-    const args = [
-      ...buildBaseYtdlpArgs(videoUrl),
-      '--dump-single-json',
-      '--no-playlist',
-      videoUrl
-    ];
-
     const ytdlpCmd = resolveYtdlpCommand();
-    logger.debug('YTDLP', `Ejecutando: ${ytdlpCmd} ${args.join(' ')}`);
+    const runInfoProbe = (extraArgs = []) => new Promise((resolve, reject) => {
+      const probeArgs = [
+        ...buildBaseYtdlpArgs(videoUrl),
+        ...extraArgs,
+        '--dump-single-json',
+        '--no-playlist',
+        videoUrl
+      ];
+      logger.debug('YTDLP', `Ejecutando: ${ytdlpCmd} ${probeArgs.join(' ')}`);
+      const cp = spawn(ytdlpCmd, probeArgs);
+      let out = '';
+      let err = '';
+      cp.stdout.on('data', (d) => { out += d.toString(); });
+      cp.stderr.on('data', (d) => { err += d.toString(); });
+      cp.on('error', (spawnErr) => reject(spawnErr));
+      cp.on('close', (code) => resolve({ code, stdoutData: out, stderrData: err }));
+    });
 
-    const cp = spawn(ytdlpCmd, args);
-    let stdoutData = '';
-    let stderrData = '';
-    let responded = false;
+    let { code, stdoutData, stderrData } = await runInfoProbe();
+    const shouldRetryTwitterSyndication =
+      code !== 0 &&
+      isTwitterXUrl(videoUrl) &&
+      TWITTER_API !== 'syndication' &&
+      /guest token|429|Failed to parse JSON|querying API/i.test(stderrData);
 
-    cp.stdout.on('data', (d) => { stdoutData += d.toString(); });
-    cp.stderr.on('data', (d) => { stderrData += d.toString(); });
+    if (shouldRetryTwitterSyndication) {
+      logger.warn('YTDLP', `Reintentando info de X con API syndication para: ${videoUrl}`);
+      ({ code, stdoutData, stderrData } = await runInfoProbe(['--extractor-args', 'twitter:api=syndication']));
+    }
 
-    cp.on('error', (err) => {
-      if (responded || res.headersSent) return;
-      responded = true;
-      logger.error('YTDLP', `Error ejecutando ${ytdlpCmd}:`, err.message);
-      res.status(500).json({
-        error: 'No se pudo iniciar yt-dlp en el servidor. Verifica que esté instalado y en el PATH.'
+    if (code !== 0) {
+      logger.error('YTDLP', `Error extrayendo información (código ${code})`, stderrData);
+      let userMessage = 'No se pudo obtener información del video.';
+      if (stderrData.includes('403: Forbidden')) {
+        userMessage = 'La plataforma bloqueó la solicitud (HTTP 403 Forbidden). Los clientes alternativos o cookies se activarán al descargar.';
+      } else if (
+        stderrData.includes('Sign in to confirm') ||
+        stderrData.includes('Log in to Facebook') ||
+        stderrData.includes('Could not authenticate') ||
+        stderrData.includes('NSFW') ||
+        stderrData.includes('age-restricted')
+      ) {
+        userMessage = 'El video requiere inicio de sesión o verificación de edad. Configura cookies en .env (YTDLP_COOKIES_BROWSER o YTDLP_COOKIE_FILE).';
+      } else if (stderrData.includes('Unable to extract webpage video data') || stderrData.includes('Your IP')) {
+        userMessage = 'TikTok bloqueó o limitó temporalmente la extracción desde esta IP. Intenta con cookies en .env.';
+      }
+
+      return res.status(500).json({
+        error: userMessage,
+        details: stderrData.slice(-400)
       });
-    });
+    }
 
-    cp.on('close', (code) => {
-      if (responded || res.headersSent) return;
-      responded = true;
-      if (code !== 0) {
-        logger.error('YTDLP', `Error extrayendo información (código ${code})`, stderrData);
-        let userMessage = 'No se pudo obtener información del video.';
-        if (stderrData.includes('403: Forbidden')) {
-          userMessage = 'La plataforma bloqueó la solicitud (HTTP 403 Forbidden). Los clientes alternativos o cookies se activarán al descargar.';
-        } else if (stderrData.includes('Sign in to confirm') || stderrData.includes('Log in to Facebook')) {
-          userMessage = 'El video requiere inicio de sesión. Configura cookies en .env (YTDLP_COOKIES_BROWSER).';
+    try {
+      const raw = JSON.parse(stdoutData);
+
+      const formats = raw.formats || [];
+      const heights = new Set();
+      for (const f of formats) {
+        if (!f.vcodec || f.vcodec === 'none') continue;
+        if (f.height) {
+          heights.add(Number(f.height));
+        } else if (f.resolution && /^\d+x(\d+)$/.test(f.resolution)) {
+          heights.add(Number(f.resolution.split('x')[1]));
+        } else if (f.format_note) {
+          const noteMatch = f.format_note.match(/(\d{3,4})p/i);
+          if (noteMatch) heights.add(Number(noteMatch[1]));
         }
-
-        return res.status(500).json({
-          error: userMessage,
-          details: stderrData.slice(-400)
-        });
       }
 
-      try {
-        const raw = JSON.parse(stdoutData);
-
-        const formats = raw.formats || [];
-        const heights = new Set();
-        for (const f of formats) {
-          if (f.vcodec && f.vcodec !== 'none' && f.height) {
-            heights.add(f.height);
-          }
-        }
-
-        const standardHeights = [2160, 1440, 1080, 720, 480, 360, 240, 144];
-        let availableHeights = standardHeights.filter(h => heights.has(h));
-        if (availableHeights.length === 0 && heights.size > 0) {
-          availableHeights.push(...Array.from(heights).sort((a, b) => b - a));
-        }
-
-        // Fallback para Facebook si los formatos no declaran height pero indican hd/sd
-        if (availableHeights.length === 0 && isFacebookUrl(videoUrl)) {
-          const hasHd = formats.some(f => (f.format_note && f.format_note.toLowerCase().includes('hd')) || (f.format_id && f.format_id.includes('hd')));
-          const hasSd = formats.some(f => (f.format_note && f.format_note.toLowerCase().includes('sd')) || (f.format_id && f.format_id.includes('sd')));
-          if (hasHd) availableHeights.push(720);
-          if (hasSd) availableHeights.push(480);
-        }
-
-        const videoQualities = [
-          { id: 'best', label: 'Mejor disponible (Auto)' },
-          ...availableHeights.map(h => ({
-            id: `${h}p`,
-            label: h >= 2160 ? `${h}p (4K UHD)` : h >= 1440 ? `${h}p (2K QHD)` : h >= 1080 ? `${h}p (Full HD)` : h >= 720 ? `${h}p (HD)` : `${h}p (SD)`
-          }))
-        ];
-
-        const audioQualities = [
-          { id: '320k', label: '320 kbps (Máxima fidelidad)' },
-          { id: '256k', label: '256 kbps (Muy alta)' },
-          { id: '192k', label: '192 kbps (Estándar recomendada)' },
-          { id: '128k', label: '128 kbps (Ligero)' },
-          { id: '64k', label: '64 kbps (Voz / Podcasts)' }
-        ];
-
-        const audioFormats = [
-          { id: 'mp3', label: 'MP3 (Universal, más compatible)' },
-          { id: 'm4a', label: 'M4A (Excelente calidad AAC)' },
-          { id: 'wav', label: 'WAV (Sin compresión)' },
-          { id: 'flac', label: 'FLAC (Lossless / Audiofilo)' },
-          { id: 'opus', label: 'OPUS (Máxima eficiencia)' }
-        ];
-
-        const videoFormats = [
-          { id: 'mp4', label: 'MP4 (Universal H.264 / AAC)' },
-          { id: 'webm', label: 'WEBM (VP9 / Opus)' },
-          { id: 'mkv', label: 'MKV (Matroska alta calidad)' }
-        ];
-
-        const defaultTitle = isFacebookUrl(videoUrl)
-          ? `Facebook Video ${raw.id || ''}`
-          : (isInstagramUrl(videoUrl) ? `Instagram Reel ${raw.id || ''}` : 'Video de YouTube');
-        const defaultUploader = isFacebookUrl(videoUrl)
-          ? 'Facebook'
-          : (isInstagramUrl(videoUrl) ? 'Instagram' : 'Desconocido');
-        const defaultThumb = raw.thumbnail || (raw.thumbnails && raw.thumbnails.length > 0 ? raw.thumbnails[raw.thumbnails.length - 1].url : '') || (isYouTubeUrl(videoUrl) ? `https://i.ytimg.com/vi/${raw.id}/hqdefault.jpg` : '');
-
-        const responseData = {
-          id: raw.id,
-          title: raw.title || defaultTitle,
-          uploader: raw.uploader || raw.channel || defaultUploader,
-          channelUrl: raw.channel_url || raw.uploader_url || '',
-          duration: raw.duration || 0,
-          durationFormatted: formatDuration(raw.duration),
-          thumbnail: defaultThumb,
-          viewCount: raw.view_count || 0,
-          videoQualities,
-          videoFormats,
-          audioQualities,
-          audioFormats,
-          url: videoUrl
-        };
-
-        infoCache.set(videoUrl, { timestamp: Date.now(), data: responseData });
-        logger.info('INFO', `Metadatos obtenidos exitosamente: "${responseData.title}"`);
-        res.json(responseData);
-      } catch (err) {
-        logger.error('JSON', 'Error procesando JSON de yt-dlp', err.message);
-        res.status(500).json({ error: 'Error procesando respuesta del video.' });
+      const standardHeights = [2160, 1440, 1080, 720, 480, 360, 240, 144];
+      let availableHeights = standardHeights.filter(h => heights.has(h));
+      if (availableHeights.length === 0 && heights.size > 0) {
+        availableHeights.push(...Array.from(heights).sort((a, b) => b - a));
       }
-    });
+
+      // Fallback para Facebook si los formatos no declaran height pero indican hd/sd
+      if (availableHeights.length === 0 && isFacebookUrl(videoUrl)) {
+        const hasHd = formats.some(f => (f.format_note && f.format_note.toLowerCase().includes('hd')) || (f.format_id && f.format_id.includes('hd')));
+        const hasSd = formats.some(f => (f.format_note && f.format_note.toLowerCase().includes('sd')) || (f.format_id && f.format_id.includes('sd')));
+        if (hasHd) availableHeights.push(720);
+        if (hasSd) availableHeights.push(480);
+      }
+
+      const videoQualities = [
+        { id: 'best', label: 'Mejor disponible (Auto)' },
+        ...availableHeights.map(h => ({
+          id: `${h}p`,
+          label: h >= 2160 ? `${h}p (4K UHD)` : h >= 1440 ? `${h}p (2K QHD)` : h >= 1080 ? `${h}p (Full HD)` : h >= 720 ? `${h}p (HD)` : `${h}p (SD)`
+        }))
+      ];
+
+      const audioQualities = [
+        { id: '320k', label: '320 kbps (Máxima fidelidad)' },
+        { id: '256k', label: '256 kbps (Muy alta)' },
+        { id: '192k', label: '192 kbps (Estándar recomendada)' },
+        { id: '128k', label: '128 kbps (Ligero)' },
+        { id: '64k', label: '64 kbps (Voz / Podcasts)' }
+      ];
+
+      const audioFormats = [
+        { id: 'mp3', label: 'MP3 (Universal, más compatible)' },
+        { id: 'm4a', label: 'M4A (Excelente calidad AAC)' },
+        { id: 'wav', label: 'WAV (Sin compresión)' },
+        { id: 'flac', label: 'FLAC (Lossless / Audiofilo)' },
+        { id: 'opus', label: 'OPUS (Máxima eficiencia)' }
+      ];
+
+      const videoFormats = [
+        { id: 'mp4', label: 'MP4 (Universal H.264 / AAC)' },
+        { id: 'webm', label: 'WEBM (VP9 / Opus)' },
+        { id: 'mkv', label: 'MKV (Matroska alta calidad)' }
+      ];
+
+      const defaultTitle = isFacebookUrl(videoUrl)
+        ? `Facebook Video ${raw.id || ''}`
+        : isInstagramUrl(videoUrl)
+          ? `Instagram Reel ${raw.id || ''}`
+          : isTikTokUrl(videoUrl)
+            ? `TikTok Video ${raw.id || ''}`
+            : isTwitterXUrl(videoUrl)
+              ? `Post de X ${raw.id || ''}`
+              : 'Video de YouTube';
+      const defaultUploader = isFacebookUrl(videoUrl)
+        ? 'Facebook'
+        : isInstagramUrl(videoUrl)
+          ? 'Instagram'
+          : isTikTokUrl(videoUrl)
+            ? (raw.creator || raw.uploader || 'TikTok')
+            : isTwitterXUrl(videoUrl)
+              ? (raw.uploader_id ? `@${raw.uploader_id}` : 'X (Twitter)')
+              : 'Desconocido';
+      const defaultThumb = raw.thumbnail || (raw.thumbnails && raw.thumbnails.length > 0 ? raw.thumbnails[raw.thumbnails.length - 1].url : '') || (isYouTubeUrl(videoUrl) ? `https://i.ytimg.com/vi/${raw.id}/hqdefault.jpg` : '');
+
+      const responseData = {
+        id: raw.id,
+        title: raw.title || defaultTitle,
+        uploader: raw.uploader || raw.channel || defaultUploader,
+        channelUrl: raw.channel_url || raw.uploader_url || '',
+        duration: raw.duration || 0,
+        durationFormatted: formatDuration(raw.duration),
+        thumbnail: defaultThumb,
+        viewCount: raw.view_count || 0,
+        videoQualities,
+        videoFormats,
+        audioQualities,
+        audioFormats,
+        url: videoUrl
+      };
+
+      infoCache.set(videoUrl, { timestamp: Date.now(), data: responseData });
+      logger.info('INFO', `Metadatos obtenidos exitosamente: "${responseData.title}"`);
+      res.json(responseData);
+    } catch (err) {
+      logger.error('JSON', 'Error procesando JSON de yt-dlp', err.message);
+      res.status(500).json({ error: 'Error procesando respuesta del video.' });
+    }
   } catch (error) {
     logger.error('SERVER', 'Error en endpoint /api/info', error.message);
     res.status(500).json({ error: error.message });
@@ -691,130 +736,161 @@ app.post('/api/download', (req, res) => {
 
   jobs.set(jobId, job);
 
-  // Spawn yt-dlp
+  // Spawn yt-dlp (with automatic X/Twitter syndication fallback on guest-token/API errors)
   const startTime = Date.now();
   const ytdlpCmd = resolveYtdlpCommand();
-  const cp = spawn(ytdlpCmd, args);
-  job.childProcess = cp;
 
-  cp.on('error', (err) => {
-    job.childProcess = null;
-    if (job.status === 'cancelled') return;
-    job.status = 'error';
-    job.error = `No se pudo iniciar yt-dlp (${err.message}).`;
-    job.stageMessage = 'Error ejecutando yt-dlp';
-    logger.error('FAILURE', `[Job ${jobId}] Error al lanzar ${ytdlpCmd}:`, err.message);
-    notifyJobListeners(job);
-  });
+  function runDownloadProcess(spawnArgs, isSyndicationRetry = false) {
+    const cp = spawn(ytdlpCmd, spawnArgs);
+    job.childProcess = cp;
 
-  let stderrLog = '';
+    cp.on('error', (err) => {
+      job.childProcess = null;
+      if (job.status === 'cancelled') return;
+      job.status = 'error';
+      job.error = `No se pudo iniciar yt-dlp (${err.message}).`;
+      job.stageMessage = 'Error ejecutando yt-dlp';
+      logger.error('FAILURE', `[Job ${jobId}] Error al lanzar ${ytdlpCmd}:`, err.message);
+      notifyJobListeners(job);
+    });
 
-  cp.stdout.on('data', (chunk) => {
-    const lines = chunk.toString().split('\n');
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
+    let stderrLog = '';
 
-      if (DEBUG && DEBUG_LEVEL === 'verbose' && !trimmed.startsWith('PROGRESS:')) {
-        logger.debug('YTDLP-OUT', `[Job ${jobId.slice(0, 8)}] ${trimmed}`);
-      }
+    cp.stdout.on('data', (chunk) => {
+      const lines = chunk.toString().split('\n');
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
 
-      if (trimmed.startsWith('META_TITLE:')) {
-        const extractedTitle = trimmed.slice(11).trim();
-        if (extractedTitle && extractedTitle !== 'NA') {
-          job.title = extractedTitle;
-          job.fileName = `${sanitizeFileName(extractedTitle)}.${targetExt}`;
+        if (DEBUG && DEBUG_LEVEL === 'verbose' && !trimmed.startsWith('PROGRESS:')) {
+          logger.debug('YTDLP-OUT', `[Job ${jobId.slice(0, 8)}] ${trimmed}`);
+        }
+
+        if (trimmed.startsWith('META_TITLE:')) {
+          const extractedTitle = trimmed.slice(11).trim();
+          if (extractedTitle && extractedTitle !== 'NA') {
+            job.title = extractedTitle;
+            job.fileName = `${sanitizeFileName(extractedTitle)}.${targetExt}`;
+            notifyJobListeners(job);
+          }
+        } else if (trimmed.startsWith('PROGRESS:')) {
+          const parts = trimmed.slice(9).split('|');
+          const pctRaw = parts[0]?.replace('%', '').trim();
+          const speed = parts[1]?.trim() || '--';
+          const eta = parts[2]?.trim() || '--';
+
+          const percent = parseFloat(pctRaw);
+          if (!isNaN(percent)) {
+            job.percent = Math.min(100, Math.max(0, percent));
+          }
+          job.speed = speed !== 'Unknown B/s' ? speed : '--';
+          job.eta = eta !== 'Unknown' ? eta : '--';
+          job.status = 'downloading';
+          job.stageMessage = isAudio
+            ? `Descargando audio... ${job.percent.toFixed(1)}%`
+            : `Descargando video... ${job.percent.toFixed(1)}%`;
+
+          notifyJobListeners(job);
+        } else if (trimmed.includes('[ExtractAudio]')) {
+          job.status = 'converting';
+          job.stageMessage = `Extrayendo y convirtiendo a ${targetExt.toUpperCase()} con FFmpeg...`;
+          job.percent = 95;
+          logger.info('CONVERT', `[Job ${jobId.slice(0, 8)}] Convirtiendo audio a ${targetExt.toUpperCase()}`);
+          notifyJobListeners(job);
+        } else if (trimmed.includes('[Merger]')) {
+          job.status = 'converting';
+          job.stageMessage = 'Uniendo pistas de video y audio con FFmpeg...';
+          job.percent = 95;
+          logger.info('CONVERT', `[Job ${jobId.slice(0, 8)}] Uniendo audio y video en contenedor ${targetExt.toUpperCase()}`);
+          notifyJobListeners(job);
+        } else if (trimmed.includes('[VideoConvertor]')) {
+          job.status = 'converting';
+          job.stageMessage = `Convirtiendo video a ${targetExt.toUpperCase()}...`;
           notifyJobListeners(job);
         }
-      } else if (trimmed.startsWith('PROGRESS:')) {
-        const parts = trimmed.slice(9).split('|');
-        const pctRaw = parts[0]?.replace('%', '').trim();
-        const speed = parts[1]?.trim() || '--';
-        const eta = parts[2]?.trim() || '--';
-
-        const percent = parseFloat(pctRaw);
-        if (!isNaN(percent)) {
-          job.percent = Math.min(100, Math.max(0, percent));
-        }
-        job.speed = speed !== 'Unknown B/s' ? speed : '--';
-        job.eta = eta !== 'Unknown' ? eta : '--';
-        job.status = 'downloading';
-        job.stageMessage = isAudio
-          ? `Descargando audio... ${job.percent.toFixed(1)}%`
-          : `Descargando video... ${job.percent.toFixed(1)}%`;
-
-        notifyJobListeners(job);
-      } else if (trimmed.includes('[ExtractAudio]')) {
-        job.status = 'converting';
-        job.stageMessage = `Extrayendo y convirtiendo a ${targetExt.toUpperCase()} con FFmpeg...`;
-        job.percent = 95;
-        logger.info('CONVERT', `[Job ${jobId.slice(0, 8)}] Convirtiendo audio a ${targetExt.toUpperCase()}`);
-        notifyJobListeners(job);
-      } else if (trimmed.includes('[Merger]')) {
-        job.status = 'converting';
-        job.stageMessage = 'Uniendo pistas de video y audio con FFmpeg...';
-        job.percent = 95;
-        logger.info('CONVERT', `[Job ${jobId.slice(0, 8)}] Uniendo audio y video en contenedor ${targetExt.toUpperCase()}`);
-        notifyJobListeners(job);
-      } else if (trimmed.includes('[VideoConvertor]')) {
-        job.status = 'converting';
-        job.stageMessage = `Convirtiendo video a ${targetExt.toUpperCase()}...`;
-        notifyJobListeners(job);
       }
-    }
-  });
+    });
 
-  cp.stderr.on('data', (chunk) => {
-    const text = chunk.toString();
-    stderrLog += text;
-    if (DEBUG) {
-      logger.debug('YTDLP-ERR', `[Job ${jobId.slice(0, 8)}] ${text.trim()}`);
-    }
-  });
-
-  cp.on('close', (code) => {
-    const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
-    job.childProcess = null;
-
-    if (code === 0) {
-      // Find output file
-      const files = fs.readdirSync(DOWNLOADS_DIR);
-      const matched = files.find(f => f.startsWith(jobId));
-
-      if (matched) {
-        job.filePath = path.join(DOWNLOADS_DIR, matched);
-        const stats = fs.statSync(job.filePath);
-        job.fileSize = (stats.size / (1024 * 1024)).toFixed(2) + ' MB';
+    cp.stderr.on('data', (chunk) => {
+      const text = chunk.toString();
+      stderrLog += text;
+      if (DEBUG) {
+        logger.debug('YTDLP-ERR', `[Job ${jobId.slice(0, 8)}] ${text.trim()}`);
       }
+    });
 
-      job.status = 'ready';
-      job.percent = 100;
-      job.completedAt = Date.now();
-      job.expiresAt = Date.now() + FILE_TTL_MS;
-      job.stageMessage = '¡Descarga y conversión completadas con éxito!';
-      logger.info('SUCCESS', `[Job ${jobId}] Finalizado en ${elapsed}s -> ${job.fileName} (${job.fileSize}) [Expira en ${FILE_TTL_MINUTES} min]`);
-      scheduleJobCleanup(job);
-    } else {
-      if (job.status !== 'cancelled') {
-        job.status = 'error';
+    cp.on('close', (code) => {
+      const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
+      job.childProcess = null;
 
-        // Provide smart diagnostics for common YouTube issues
-        let friendlyError = 'Error durante la descarga.';
-        if (stderrLog.includes('HTTP Error 403: Forbidden')) {
-          friendlyError = 'Error 403 (Forbidden): YouTube bloqueó la petición. Los clientes alternativos ya fueron configurados en .env.';
-        } else if (stderrLog.includes('Sign in to confirm')) {
-          friendlyError = 'Este video requiere autenticación. Activa YTDLP_COOKIES_BROWSER en .env.';
-        } else {
-          friendlyError = stderrLog.split('\n').filter(l => l.includes('ERROR:')).pop() || 'Error procesando la descarga.';
+      if (code === 0) {
+        const files = fs.readdirSync(DOWNLOADS_DIR);
+        const matched = files.find(f => f.startsWith(jobId));
+
+        if (matched) {
+          job.filePath = path.join(DOWNLOADS_DIR, matched);
+          const stats = fs.statSync(job.filePath);
+          job.fileSize = (stats.size / (1024 * 1024)).toFixed(2) + ' MB';
         }
 
-        job.error = friendlyError;
-        job.stageMessage = 'Error en la descarga';
-        logger.error('FAILURE', `[Job ${jobId}] Falló tras ${elapsed}s (código ${code})`, friendlyError);
+        job.status = 'ready';
+        job.percent = 100;
+        job.completedAt = Date.now();
+        job.expiresAt = Date.now() + FILE_TTL_MS;
+        job.stageMessage = '¡Descarga y conversión completadas con éxito!';
+        logger.info('SUCCESS', `[Job ${jobId}] Finalizado en ${elapsed}s -> ${job.fileName} (${job.fileSize}) [Expira en ${FILE_TTL_MINUTES} min]`);
+        scheduleJobCleanup(job);
+        notifyJobListeners(job);
+        return;
       }
-    }
-    notifyJobListeners(job);
-  });
+
+      if (job.status === 'cancelled') {
+        notifyJobListeners(job);
+        return;
+      }
+
+      const canRetrySyndication =
+        !isSyndicationRetry &&
+        isTwitterXUrl(cleanUrl) &&
+        TWITTER_API !== 'syndication' &&
+        /guest token|429|Failed to parse JSON|querying API/i.test(stderrLog);
+
+      if (canRetrySyndication) {
+        logger.warn('DOWNLOAD', `[Job ${jobId}] Reintentando descarga de X usando twitter:api=syndication`);
+        job.stageMessage = 'Reintentando con API alternativa de X...';
+        notifyJobListeners(job);
+        runDownloadProcess(['--extractor-args', 'twitter:api=syndication', ...args], true);
+        return;
+      }
+
+      job.status = 'error';
+
+      let friendlyError = 'Error durante la descarga.';
+      if (stderrLog.includes('HTTP Error 403: Forbidden')) {
+        friendlyError = 'Error 403 (Forbidden): La plataforma bloqueó la petición. Los clientes alternativos ya fueron configurados en .env.';
+      } else if (
+        stderrLog.includes('Sign in to confirm') ||
+        stderrLog.includes('Could not authenticate') ||
+        stderrLog.includes('NSFW') ||
+        stderrLog.includes('age-restricted')
+      ) {
+        friendlyError = 'Este video requiere autenticación o verificación de edad. Activa YTDLP_COOKIES_BROWSER en .env.';
+      } else if (isAudio && isTwitterXUrl(cleanUrl) && stderrLog.includes('Requested format is not available')) {
+        friendlyError = 'Este clip o GIF de X no contiene pista de audio para extraer.';
+      } else if (stderrLog.includes('Unable to extract webpage video data') || stderrLog.includes('Your IP')) {
+        friendlyError = 'TikTok bloqueó o limitó temporalmente la descarga desde esta IP. Prueba configurar cookies en .env.';
+      } else {
+        friendlyError = stderrLog.split('\n').filter(l => l.includes('ERROR:')).pop() || 'Error procesando la descarga.';
+      }
+
+      job.error = friendlyError;
+      job.stageMessage = 'Error en la descarga';
+      logger.error('FAILURE', `[Job ${jobId}] Falló tras ${elapsed}s (código ${code})`, friendlyError);
+      notifyJobListeners(job);
+    });
+  }
+
+  runDownloadProcess(args, false);
 
   res.status(202).json({
     jobId,

@@ -134,7 +134,7 @@ html:not([dark]) #ytdl-native-button.ytdl-native-btn:hover {
   width: 210px !important;
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.75) !important;
   z-index: 999999 !important;
-  display: flex !important;
+  display: none !important;
   flex-direction: column !important;
   gap: 4px !important;
   animation: ytdlSlideLeft 0.18s cubic-bezier(0.16, 1, 0.3, 1) !important;
@@ -246,7 +246,7 @@ html:not([dark]) #ytdl-native-button.ytdl-native-btn:hover {
   width: 230px !important;
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7) !important;
   z-index: 999999 !important;
-  display: flex !important;
+  display: none !important;
   flex-direction: column !important;
   gap: 4px !important;
   animation: ytdlFadeIn 0.18s ease-out !important;
@@ -268,7 +268,7 @@ html:not([dark]) #ytdl-native-button.ytdl-native-btn:hover {
   width: 220px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
   z-index: 999999;
-  display: flex;
+  display: none;
   flex-direction: column;
   gap: 4px;
   animation: ytdlFadeIn 0.18s ease-out;
@@ -465,8 +465,137 @@ html:not([dark]) #ytdl-native-button.ytdl-native-btn:hover {
   width: 230px !important;
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7) !important;
   z-index: 999999 !important;
-  display: flex !important;
+  display: none !important;
   flex-direction: column !important;
   gap: 4px !important;
+}
+
+/* -------------------------------------------------------------
+   7. TikTok Action Bar Injections
+   ------------------------------------------------------------- */
+.ytdl-tt-container {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: center !important;
+  position: relative !important;
+  margin: 8px 0 !important;
+}
+
+.ytdl-tt-btn {
+  width: 48px !important;
+  height: 48px !important;
+  border-radius: 50% !important;
+  background: rgba(255, 255, 255, 0.12) !important;
+  border: none !important;
+  color: #ffffff !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  padding: 0 !important;
+  transition: background-color 0.2s ease, transform 0.15s ease !important;
+}
+
+.ytdl-tt-btn:hover {
+  background: rgba(254, 44, 85, 0.85) !important;
+  transform: scale(1.06) !important;
+}
+
+.ytdl-tt-btn svg {
+  width: 22px !important;
+  height: 22px !important;
+  fill: currentColor !important;
+}
+
+.ytdl-tt-label {
+  font-size: 12px !important;
+  font-weight: 600 !important;
+  color: inherit !important;
+  margin-top: 4px !important;
+  text-align: center !important;
+}
+
+.ytdl-tt-menu {
+  position: absolute !important;
+  right: 58px !important;
+  top: 50% !important;
+  transform: translateY(-50%) !important;
+  background: rgba(20, 20, 24, 0.96) !important;
+  backdrop-filter: blur(20px) !important;
+  -webkit-backdrop-filter: blur(20px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 12px !important;
+  padding: 8px !important;
+  width: 220px !important;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7) !important;
+  z-index: 999999 !important;
+  display: none !important;
+  flex-direction: column !important;
+  gap: 4px !important;
+}
+
+/* -------------------------------------------------------------
+   8. X (Twitter) Tweet Action Bar Injections
+   ------------------------------------------------------------- */
+.ytdl-x-btn-wrapper {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  position: relative !important;
+  margin-left: 4px !important;
+}
+
+.ytdl-x-btn {
+  width: 34px !important;
+  height: 34px !important;
+  border-radius: 50% !important;
+  background: transparent !important;
+  border: none !important;
+  color: rgb(113, 118, 123) !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  cursor: pointer !important;
+  padding: 0 !important;
+  transition: background-color 0.18s ease, color 0.18s ease !important;
+}
+
+.ytdl-x-btn:hover {
+  background: rgba(29, 155, 240, 0.12) !important;
+  color: #1d9bf0 !important;
+}
+
+.ytdl-x-btn svg {
+  width: 18px !important;
+  height: 18px !important;
+  fill: currentColor !important;
+}
+
+.ytdl-x-menu {
+  position: absolute !important;
+  bottom: 40px !important;
+  right: 0 !important;
+  background: rgba(20, 22, 26, 0.96) !important;
+  backdrop-filter: blur(20px) !important;
+  -webkit-backdrop-filter: blur(20px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  border-radius: 12px !important;
+  padding: 8px !important;
+  width: 210px !important;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.7) !important;
+  z-index: 999999 !important;
+  display: none !important;
+  flex-direction: column !important;
+  gap: 4px !important;
+}
+
+.ytdl-quick-modal.ytdl-menu-open,
+.ytdl-shorts-menu.ytdl-menu-open,
+.ytdl-ig-menu.ytdl-menu-open,
+.ytdl-fb-menu.ytdl-menu-open,
+.ytdl-tt-menu.ytdl-menu-open,
+.ytdl-x-menu.ytdl-menu-open {
+  display: flex !important;
 }
 

@@ -1,6 +1,6 @@
 # Multi Downloader — GaboDev
 
-> Descarga videos y audio de YouTube, TikTok, Instagram, Facebook y Kick.  
+> Descarga videos y audio de YouTube, TikTok, X (Twitter), Instagram, Facebook y Kick.  
 > Disponible como **interfaz gráfica** (`main.py`) o **línea de comandos** (`cli.py`).  
 > Powered by [yt-dlp](https://github.com/yt-dlp/yt-dlp) · Desarrollado con Python + CustomTkinter
 
@@ -12,7 +12,7 @@
 |---|---|
 | 📥 Descarga de video | MP4 en la calidad que elijas (hasta 4K según disponibilidad) |
 | 🎵 Descarga de audio | Extrae el audio en MP3 con bitrate configurable (64k – 320k) |
-| 🌐 Multi-plataforma | YouTube, YouTube Music, TikTok, Instagram Reels, Facebook Watch/Reels, Kick |
+| 🌐 Multi-plataforma | YouTube, YouTube Music, TikTok, X (Twitter), Instagram Reels, Facebook Watch/Reels, Kick |
 | 🔍 Vista previa | Muestra miniatura, título, canal y duración antes de descargar |
 | 📊 Progreso en tiempo real | Barra con velocidad y tiempo restante (GUI y terminal) |
 | 📁 Carpeta personalizable | Elige dónde guardar los archivos |
@@ -27,7 +27,7 @@
 
 El proyecto incluye una extensión de Chrome (Manifest V3) en [`extension/`](./extension) y un servidor local en Node.js ([`server.js`](./server.js)) que escucha en `127.0.0.1:23458`.
 
-- **Plataformas en la extensión:** YouTube (watch, Shorts y live), Instagram (Reels, posts y fotos) y Facebook (Watch, Reels y videos).
+- **Plataformas en la extensión:** YouTube (watch, Shorts y live), TikTok, X (Twitter), Instagram (Reels, posts y fotos) y Facebook (Watch, Reels y videos).
 - **Requisitos:** **Node.js >= 20.12.0**, **FFmpeg** y **yt-dlp**.
 
 #### Instalación del servicio en segundo plano
@@ -123,7 +123,8 @@ python cli.py https://... -p kick
 | Plataforma | URLs admitidas |
 |---|---|
 | YouTube | `youtube.com/watch`, `youtu.be`, `youtube.com/shorts`, `music.youtube.com` |
-| TikTok | `tiktok.com/@user/video/...`, `vm.tiktok.com/...` |
+| TikTok | `tiktok.com/@user/video/...`, `vm.tiktok.com/...`, `vt.tiktok.com/...` |
+| X (Twitter) | `x.com/<user>/status/...`, `twitter.com/<user>/status/...`, `t.co/...` |
 | Instagram | `instagram.com/reel/...`, `instagram.com/p/...` |
 | Facebook | `facebook.com/watch`, `facebook.com/reel`, `fb.watch`, `facebook.com/.../videos` |
 | Kick | VODs, clips y streams en vivo |

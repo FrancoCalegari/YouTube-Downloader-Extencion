@@ -71,7 +71,7 @@ def _print_banner():
         print(red(bold(BANNER_SIMPLE)))
     except Exception:
         print(BANNER_SIMPLE)
-    print(dim("   YouTube · TikTok · Instagram · Facebook · Kick  |  Powered by yt-dlp"))
+    print(dim("   YouTube · TikTok · X · Instagram · Facebook · Kick  |  Powered by yt-dlp"))
     print()
 
 
@@ -168,7 +168,7 @@ def _resolve_audio_bitrate(bitrate_str: str) -> str:
 def main():
     parser = argparse.ArgumentParser(
         prog="cli.py",
-        description="Multi Downloader CLI — YouTube, TikTok, Instagram, Facebook, Kick",
+        description="Multi Downloader CLI — YouTube, TikTok, X (Twitter), Instagram, Facebook, Kick",
         formatter_class=argparse.RawTextHelpFormatter,
         epilog=(
             "Ejemplos:\n"
@@ -177,6 +177,7 @@ def main():
             "  python cli.py https://youtu.be/dQw4w9WgXcQ -r 720p\n"
             "  python cli.py https://www.facebook.com/reel/123456789\n"
             "  python cli.py https://www.tiktok.com/@user/video/123 -o ~/Videos\n"
+            "  python cli.py https://x.com/user/status/123456789\n"
             "  python cli.py https://www.instagram.com/reel/ABC -b firefox\n"
             "  python cli.py https://kick.com/user/videos/123\n"
             "\nPara la interfaz grafica usa:\n"
@@ -227,7 +228,7 @@ def main():
     )
     parser.add_argument(
         "-p", "--platform",
-        choices=["auto", "youtube", "tiktok", "instagram", "facebook", "kick"],
+        choices=["auto", "youtube", "tiktok", "x", "twitter", "instagram", "facebook", "kick"],
         default="auto",
         help="Forzar plataforma (default: auto-detectar por URL).",
     )
@@ -310,7 +311,7 @@ def main():
     # Validar URL
     if not _validate_url(url, platform):
         print(red("  ERROR: URL no reconocida para ninguna plataforma admitida."))
-        print(dim("  Plataformas: YouTube, YouTube Music, TikTok, Instagram, Facebook, Kick"))
+        print(dim("  Plataformas: YouTube, YouTube Music, TikTok, X (Twitter), Instagram, Facebook, Kick"))
         print(dim("  Usa -p para forzar una plataforma especifica."))
         sys.exit(1)
 

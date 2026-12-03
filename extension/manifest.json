@@ -32,7 +32,13 @@
         "*://*.facebook.com/*",
         "*://facebook.com/*",
         "*://*.fb.watch/*",
-        "*://fb.watch/*"
+        "*://fb.watch/*",
+        "*://*.tiktok.com/*",
+        "*://tiktok.com/*",
+        "*://*.x.com/*",
+        "*://x.com/*",
+        "*://*.twitter.com/*",
+        "*://twitter.com/*"
       ],
       "js": ["content/content.js"],
       "css": ["content/content.css"],
@@ -57,7 +63,13 @@
     "https://*.cdninstagram.com/*",
     "https://*.facebook.com/*",
     "https://*.fb.watch/*",
-    "https://*.fbcdn.net/*"
+    "https://*.fbcdn.net/*",
+    "https://*.tiktok.com/*",
+    "https://*.tiktokcdn.com/*",
+    "https://*.tiktokcdn-us.com/*",
+    "https://*.x.com/*",
+    "https://*.twitter.com/*",
+    "https://*.twimg.com/*"
   ],
   "optional_host_permissions": [
     "http://*/*",

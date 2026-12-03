@@ -63,11 +63,42 @@
     });
   }
 
-  // Close open dropdowns when clicking outside
+  function openMenu(menu) {
+    if (!menu) return;
+    if (activeDropdown && activeDropdown !== menu) {
+      activeDropdown.classList.remove('ytdl-menu-open');
+    }
+    menu.classList.add('ytdl-menu-open');
+    activeDropdown = menu;
+  }
+
+  function closeMenu(menu) {
+    if (!menu) return;
+    menu.classList.remove('ytdl-menu-open');
+    if (activeDropdown === menu) {
+      activeDropdown = null;
+    }
+  }
+
+  function toggleMenu(menu) {
+    if (!menu) return;
+    if (menu.classList.contains('ytdl-menu-open')) {
+      closeMenu(menu);
+    } else {
+      openMenu(menu);
+    }
+  }
+
+  // Close open dropdowns when clicking outside or pressing Escape
   document.addEventListener('click', (e) => {
     if (activeDropdown && !activeDropdown.contains(e.target)) {
-      activeDropdown.style.display = 'none';
-      activeDropdown = null;
+      closeMenu(activeDropdown);
+    }
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && activeDropdown) {
+      closeMenu(activeDropdown);
     }
   });
 
@@ -208,6 +239,7 @@
     btnWrapper.style.display = 'inline-block';
 
     const btn = document.createElement('button');
+    btn.type = 'button';
     btn.id = 'ytdl-native-button';
     btn.className = 'ytdl-native-btn';
     btn.innerHTML = `
@@ -219,18 +251,17 @@
 
     const menu = document.createElement('div');
     menu.className = 'ytdl-quick-modal';
-    menu.style.display = 'none';
     menu.innerHTML = `
-      <button class="ytdl-menu-item" id="ytdl-watch-video">
+      <button type="button" class="ytdl-menu-item" id="ytdl-watch-video">
         <span class="icon">📹</span>
         <span>Video MP4 (Mejor)</span>
       </button>
-      <button class="ytdl-menu-item" id="ytdl-watch-audio">
+      <button type="button" class="ytdl-menu-item" id="ytdl-watch-audio">
         <span class="icon">🎵</span>
         <span>Audio MP3 (320k)</span>
       </button>
       <div class="ytdl-menu-divider"></div>
-      <button class="ytdl-menu-item action-subtext" id="ytdl-watch-info">
+      <button type="button" class="ytdl-menu-item action-subtext" id="ytdl-watch-info">
         <span class="icon">⚙️</span>
         <span>Más formatos en la extensión</span>
       </button>
@@ -239,9 +270,7 @@
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const isVisible = menu.style.display === 'flex';
-      menu.style.display = isVisible ? 'none' : 'flex';
-      activeDropdown = isVisible ? null : menu;
+      toggleMenu(menu);
     });
 
     const getTitle = () => {
@@ -251,7 +280,7 @@
 
     menu.querySelector('#ytdl-watch-video').addEventListener('click', (e) => {
       e.stopPropagation();
-      menu.style.display = 'none';
+      closeMenu(menu);
       startBackendDownload({
         url: window.location.href,
         type: 'video',
@@ -263,7 +292,7 @@
 
     menu.querySelector('#ytdl-watch-audio').addEventListener('click', (e) => {
       e.stopPropagation();
-      menu.style.display = 'none';
+      closeMenu(menu);
       startBackendDownload({
         url: window.location.href,
         type: 'audio',
@@ -275,7 +304,7 @@
 
     menu.querySelector('#ytdl-watch-info').addEventListener('click', (e) => {
       e.stopPropagation();
-      menu.style.display = 'none';
+      closeMenu(menu);
       showToast('Abre el icono de la extensión en Chrome para elegir resoluciones (4K, 1080p, etc.).', 'info', 4000);
     });
 
@@ -302,6 +331,7 @@
       host.className = 'ytdl-shorts-btn-host';
 
       const btn = document.createElement('button');
+      btn.type = 'button';
       btn.className = 'ytdl-shorts-download-btn';
       btn.title = 'Descargar Short';
       btn.setAttribute('aria-label', 'Descargar Short');
@@ -317,13 +347,12 @@
 
       const menu = document.createElement('div');
       menu.className = 'ytdl-shorts-menu';
-      menu.style.display = 'none';
       menu.innerHTML = `
-        <button class="ytdl-menu-item" data-action="video">
+        <button type="button" class="ytdl-menu-item" data-action="video">
           <span class="icon">📹</span>
           <span>Video MP4 (Mejor)</span>
         </button>
-        <button class="ytdl-menu-item" data-action="audio">
+        <button type="button" class="ytdl-menu-item" data-action="audio">
           <span class="icon">🎵</span>
           <span>Audio MP3 (320k)</span>
         </button>
@@ -332,9 +361,7 @@
       btn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const isVisible = menu.style.display === 'flex';
-        menu.style.display = isVisible ? 'none' : 'flex';
-        activeDropdown = isVisible ? null : menu;
+        toggleMenu(menu);
       });
 
       const getShortsData = () => {
@@ -348,7 +375,7 @@
 
       menu.querySelector('[data-action="video"]').addEventListener('click', (e) => {
         e.stopPropagation();
-        menu.style.display = 'none';
+        closeMenu(menu);
         const { title, url } = getShortsData();
         startBackendDownload({
           url,
@@ -361,7 +388,7 @@
 
       menu.querySelector('[data-action="audio"]').addEventListener('click', (e) => {
         e.stopPropagation();
-        menu.style.display = 'none';
+        closeMenu(menu);
         const { title, url } = getShortsData();
         startBackendDownload({
           url,
@@ -412,6 +439,7 @@
         reelWrapper.className = 'ytdl-ig-reel-container';
 
         const reelBtn = document.createElement('button');
+        reelBtn.type = 'button';
         reelBtn.className = 'ytdl-ig-btn';
         reelBtn.title = 'Descargar Reel';
         reelBtn.setAttribute('aria-label', 'Descargar Reel');
@@ -427,17 +455,16 @@
 
         const reelMenu = document.createElement('div');
         reelMenu.className = 'ytdl-ig-menu';
-        reelMenu.style.display = 'none';
         reelMenu.innerHTML = `
-          <button class="ytdl-menu-item" data-action="direct">
+          <button type="button" class="ytdl-menu-item" data-action="direct">
             <span class="icon">⚡</span>
             <span>Video MP4 (Directo HD)</span>
           </button>
-          <button class="ytdl-menu-item" data-action="audio">
+          <button type="button" class="ytdl-menu-item" data-action="audio">
             <span class="icon">🎵</span>
             <span>Audio MP3 (Backend)</span>
           </button>
-          <button class="ytdl-menu-item" data-action="backend">
+          <button type="button" class="ytdl-menu-item" data-action="backend">
             <span class="icon">📹</span>
             <span>Video MP4 (Backend)</span>
           </button>
@@ -446,9 +473,7 @@
         reelBtn.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          const isVisible = reelMenu.style.display === 'flex';
-          reelMenu.style.display = isVisible ? 'none' : 'flex';
-          activeDropdown = isVisible ? null : reelMenu;
+          toggleMenu(reelMenu);
         });
 
         const getReelVideoSrc = () => {
@@ -461,7 +486,7 @@
         // Direct Video download (Frontend logic: zero backend resources)
         reelMenu.querySelector('[data-action="direct"]').addEventListener('click', (e) => {
           e.stopPropagation();
-          reelMenu.style.display = 'none';
+          closeMenu(reelMenu);
           const videoSrc = getReelVideoSrc();
           if (videoSrc && !videoSrc.startsWith('blob:')) {
             downloadFileDirect(videoSrc, `instagram_reel_${Date.now()}.mp4`, 'Descargando Reel directamente...');
@@ -481,7 +506,7 @@
         // Audio MP3 conversion via backend
         reelMenu.querySelector('[data-action="audio"]').addEventListener('click', (e) => {
           e.stopPropagation();
-          reelMenu.style.display = 'none';
+          closeMenu(reelMenu);
           startBackendDownload({
             url: window.location.href,
             type: 'audio',
@@ -494,7 +519,7 @@
         // Full backend download
         reelMenu.querySelector('[data-action="backend"]').addEventListener('click', (e) => {
           e.stopPropagation();
-          reelMenu.style.display = 'none';
+          closeMenu(reelMenu);
           startBackendDownload({
             url: window.location.href,
             type: 'video',
@@ -529,6 +554,7 @@
       wrapper.className = 'ytdl-ig-post-btn-wrapper';
 
       const postBtn = document.createElement('button');
+      postBtn.type = 'button';
       postBtn.className = 'ytdl-ig-post-btn';
       postBtn.title = 'Descargar contenido de la publicación';
       postBtn.innerHTML = `
@@ -539,11 +565,15 @@
 
       const postMenu = document.createElement('div');
       postMenu.className = 'ytdl-ig-menu';
-      postMenu.style.display = 'none';
 
       postBtn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
+
+        if (postMenu.classList.contains('ytdl-menu-open')) {
+          closeMenu(postMenu);
+          return;
+        }
 
         // Dynamically inspect whether the post has video or image
         const videoEl = article.querySelector('video');
@@ -553,11 +583,12 @@
 
         if (videoEl) {
           const directBtn = document.createElement('button');
+          directBtn.type = 'button';
           directBtn.className = 'ytdl-menu-item';
           directBtn.innerHTML = '<span class="icon">⚡</span><span>Descargar Video (HD Directo)</span>';
           directBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            postMenu.style.display = 'none';
+            closeMenu(postMenu);
             const vSrc = videoEl.currentSrc || videoEl.src;
             if (vSrc && !vSrc.startsWith('blob:')) {
               downloadFileDirect(vSrc, `instagram_video_${Date.now()}.mp4`, 'Descargando video directamente...');
@@ -574,11 +605,12 @@
           postMenu.appendChild(directBtn);
 
           const audioBtn = document.createElement('button');
+          audioBtn.type = 'button';
           audioBtn.className = 'ytdl-menu-item';
           audioBtn.innerHTML = '<span class="icon">🎵</span><span>Convertir a Audio MP3</span>';
           audioBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            postMenu.style.display = 'none';
+            closeMenu(postMenu);
             startBackendDownload({
               url: window.location.href,
               type: 'audio',
@@ -593,11 +625,12 @@
         if (imgEls.length > 0) {
           // Frontend photo download (Single or active photo)
           const photoBtn = document.createElement('button');
+          photoBtn.type = 'button';
           photoBtn.className = 'ytdl-menu-item';
           photoBtn.innerHTML = '<span class="icon">🖼️</span><span>Descargar Foto Actual (HD)</span>';
           photoBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            postMenu.style.display = 'none';
+            closeMenu(postMenu);
             // Pick active or most prominent image
             const activeImg = Array.from(imgEls).find(img => img.offsetParent !== null) || imgEls[0];
             const bestUrl = extractBestImageUrl(activeImg);
@@ -608,11 +641,12 @@
           // If carousel with multiple images, allow downloading all
           if (imgEls.length > 1) {
             const allPhotosBtn = document.createElement('button');
+            allPhotosBtn.type = 'button';
             allPhotosBtn.className = 'ytdl-menu-item';
             allPhotosBtn.innerHTML = `<span class="icon">📦</span><span>Descargar ${imgEls.length} Fotos (Carrusel)</span>`;
             allPhotosBtn.addEventListener('click', (ev) => {
               ev.stopPropagation();
-              postMenu.style.display = 'none';
+              closeMenu(postMenu);
               showToast(`Descargando ${imgEls.length} fotos...`, 'info', 3000);
               imgEls.forEach((img, idx) => {
                 setTimeout(() => {
@@ -625,9 +659,12 @@
           }
         }
 
-        const isVisible = postMenu.style.display === 'flex';
-        postMenu.style.display = isVisible ? 'none' : 'flex';
-        activeDropdown = isVisible ? null : postMenu;
+        if (postMenu.childElementCount === 0) {
+          showToast('No se detectó video o foto descargable en esta publicación.', 'info', 3000);
+          return;
+        }
+
+        openMenu(postMenu);
       });
 
       wrapper.appendChild(postBtn);
@@ -659,6 +696,7 @@
         reelWrapper.className = 'ytdl-fb-reel-container';
 
         const reelBtn = document.createElement('button');
+        reelBtn.type = 'button';
         reelBtn.className = 'ytdl-fb-btn';
         reelBtn.title = 'Descargar Reel de Facebook';
         reelBtn.setAttribute('aria-label', 'Descargar Reel de Facebook');
@@ -674,17 +712,16 @@
 
         const reelMenu = document.createElement('div');
         reelMenu.className = 'ytdl-fb-menu';
-        reelMenu.style.display = 'none';
         reelMenu.innerHTML = `
-          <button class="ytdl-menu-item" data-action="direct">
+          <button type="button" class="ytdl-menu-item" data-action="direct">
             <span class="icon">⚡</span>
             <span>Video MP4 (Directo HD)</span>
           </button>
-          <button class="ytdl-menu-item" data-action="backend">
+          <button type="button" class="ytdl-menu-item" data-action="backend">
             <span class="icon">📹</span>
             <span>Video MP4 (Backend)</span>
           </button>
-          <button class="ytdl-menu-item" data-action="audio">
+          <button type="button" class="ytdl-menu-item" data-action="audio">
             <span class="icon">🎵</span>
             <span>Audio MP3 (Backend)</span>
           </button>
@@ -693,9 +730,7 @@
         reelBtn.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
-          const isVisible = reelMenu.style.display === 'flex';
-          reelMenu.style.display = isVisible ? 'none' : 'flex';
-          activeDropdown = isVisible ? null : reelMenu;
+          toggleMenu(reelMenu);
         });
 
         const getFbVideoSrc = () => {
@@ -707,7 +742,7 @@
         // Direct Download
         reelMenu.querySelector('[data-action="direct"]').addEventListener('click', (e) => {
           e.stopPropagation();
-          reelMenu.style.display = 'none';
+          closeMenu(reelMenu);
           const videoSrc = getFbVideoSrc();
           if (videoSrc && !videoSrc.startsWith('blob:')) {
             downloadFileDirect(videoSrc, `facebook_reel_${Date.now()}.mp4`, 'Descargando Reel directamente...');
@@ -726,7 +761,7 @@
         // Backend Video
         reelMenu.querySelector('[data-action="backend"]').addEventListener('click', (e) => {
           e.stopPropagation();
-          reelMenu.style.display = 'none';
+          closeMenu(reelMenu);
           startBackendDownload({
             url: window.location.href,
             type: 'video',
@@ -739,7 +774,7 @@
         // Backend Audio
         reelMenu.querySelector('[data-action="audio"]').addEventListener('click', (e) => {
           e.stopPropagation();
-          reelMenu.style.display = 'none';
+          closeMenu(reelMenu);
           startBackendDownload({
             url: window.location.href,
             type: 'audio',
@@ -772,6 +807,7 @@
       wrapper.className = 'ytdl-fb-post-btn-wrapper';
 
       const fbBtn = document.createElement('button');
+      fbBtn.type = 'button';
       fbBtn.className = 'ytdl-fb-post-btn';
       fbBtn.title = 'Descargar video de Facebook';
       fbBtn.innerHTML = `
@@ -783,17 +819,16 @@
 
       const fbMenu = document.createElement('div');
       fbMenu.className = 'ytdl-fb-menu';
-      fbMenu.style.display = 'none';
       fbMenu.innerHTML = `
-        <button class="ytdl-menu-item" data-action="direct">
+        <button type="button" class="ytdl-menu-item" data-action="direct">
           <span class="icon">⚡</span>
           <span>Descarga Rápida (Directo)</span>
         </button>
-        <button class="ytdl-menu-item" data-action="backend">
+        <button type="button" class="ytdl-menu-item" data-action="backend">
           <span class="icon">📹</span>
           <span>Video MP4 HD (Backend)</span>
         </button>
-        <button class="ytdl-menu-item" data-action="audio">
+        <button type="button" class="ytdl-menu-item" data-action="audio">
           <span class="icon">🎵</span>
           <span>Audio MP3 (Backend)</span>
         </button>
@@ -802,9 +837,7 @@
       fbBtn.addEventListener('click', (e) => {
         e.preventDefault();
         e.stopPropagation();
-        const isVisible = fbMenu.style.display === 'flex';
-        fbMenu.style.display = isVisible ? 'none' : 'flex';
-        activeDropdown = isVisible ? null : fbMenu;
+        toggleMenu(fbMenu);
       });
 
       const getTargetUrl = () => {
@@ -818,7 +851,7 @@
       // Direct download
       fbMenu.querySelector('[data-action="direct"]').addEventListener('click', (e) => {
         e.stopPropagation();
-        fbMenu.style.display = 'none';
+        closeMenu(fbMenu);
         const vSrc = videoEl.currentSrc || videoEl.src;
         if (vSrc && !vSrc.startsWith('blob:')) {
           downloadFileDirect(vSrc, `facebook_video_${Date.now()}.mp4`, 'Descargando video directamente...');
@@ -836,7 +869,7 @@
       // Backend download
       fbMenu.querySelector('[data-action="backend"]').addEventListener('click', (e) => {
         e.stopPropagation();
-        fbMenu.style.display = 'none';
+        closeMenu(fbMenu);
         startBackendDownload({
           url: getTargetUrl(),
           type: 'video',
@@ -849,7 +882,7 @@
       // Audio download
       fbMenu.querySelector('[data-action="audio"]').addEventListener('click', (e) => {
         e.stopPropagation();
-        fbMenu.style.display = 'none';
+        closeMenu(fbMenu);
         startBackendDownload({
           url: getTargetUrl(),
           type: 'audio',
@@ -866,7 +899,218 @@
   }
 
   // -------------------------------------------------------------
-  // 8. Route and Run Injections
+  // 8. TikTok Support
+  // -------------------------------------------------------------
+  function injectTikTokButtons() {
+    const actionIcons = document.querySelectorAll(
+      '[data-e2e="like-icon"], [data-e2e="share-icon"], [data-e2e="browse-like-icon"]'
+    );
+
+    actionIcons.forEach((icon) => {
+      const actionBar =
+        icon.closest('section[class*="ActionBar"]') ||
+        icon.closest('div[class*="ActionBar"]') ||
+        icon.closest('div[class*="DivActionItemContainer"]')?.parentElement ||
+        icon.closest('button')?.parentElement;
+
+      if (!actionBar || actionBar.querySelector('.ytdl-tt-container')) return;
+
+      const wrapper = document.createElement('div');
+      wrapper.className = 'ytdl-tt-container';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ytdl-tt-btn';
+      btn.title = 'Descargar video de TikTok';
+      btn.setAttribute('aria-label', 'Descargar video de TikTok');
+      btn.innerHTML = `
+        <svg viewBox="0 0 24 24">
+          <path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/>
+        </svg>
+      `;
+
+      const label = document.createElement('div');
+      label.className = 'ytdl-tt-label';
+      label.textContent = 'Descargar';
+
+      const menu = document.createElement('div');
+      menu.className = 'ytdl-tt-menu';
+      menu.innerHTML = `
+        <button type="button" class="ytdl-menu-item" data-action="video">
+          <span class="icon">📹</span>
+          <span>Video MP4 (Backend)</span>
+        </button>
+        <button type="button" class="ytdl-menu-item" data-action="audio">
+          <span class="icon">🎵</span>
+          <span>Audio MP3 (320k)</span>
+        </button>
+        <button type="button" class="ytdl-menu-item" data-action="direct">
+          <span class="icon">⚡</span>
+          <span>Descarga Rápida (Directo)</span>
+        </button>
+      `;
+
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleMenu(menu);
+      });
+
+      const getTikTokContext = () => {
+        const itemRoot =
+          actionBar.closest('[data-e2e="recommend-list-item-container"], [data-e2e="browse-video"], [class*="DivItemContainer"], article, div[role="dialog"]') ||
+          document;
+        const link = itemRoot.querySelector('a[href*="/video/"]');
+        const videoEl = itemRoot.querySelector('video');
+        const descEl = itemRoot.querySelector('[data-e2e="video-desc"], [data-e2e="browse-video-desc"]');
+        const title = descEl?.textContent?.trim()?.slice(0, 80) || `TikTok Video ${Date.now()}`;
+        return {
+          url: link?.href || window.location.href,
+          videoSrc: videoEl?.currentSrc || videoEl?.src || null,
+          title
+        };
+      };
+
+      menu.querySelector('[data-action="video"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeMenu(menu);
+        const { url, title } = getTikTokContext();
+        startBackendDownload({
+          url,
+          type: 'video',
+          format: 'mp4',
+          quality: 'best',
+          title
+        });
+      });
+
+      menu.querySelector('[data-action="audio"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeMenu(menu);
+        const { url, title } = getTikTokContext();
+        startBackendDownload({
+          url,
+          type: 'audio',
+          format: 'mp3',
+          quality: '320k',
+          title
+        });
+      });
+
+      menu.querySelector('[data-action="direct"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeMenu(menu);
+        const { url, videoSrc, title } = getTikTokContext();
+        if (videoSrc && !videoSrc.startsWith('blob:')) {
+          downloadFileDirect(videoSrc, `tiktok_${Date.now()}.mp4`, 'Descargando TikTok directamente...');
+        } else {
+          showToast('Stream protegido, descargando vía backend...', 'info', 2500);
+          startBackendDownload({
+            url,
+            type: 'video',
+            format: 'mp4',
+            quality: 'best',
+            title
+          });
+        }
+      });
+
+      wrapper.append(btn, label, menu);
+      actionBar.appendChild(wrapper);
+    });
+  }
+
+  // -------------------------------------------------------------
+  // 9. X (Twitter) Videos & GIFs Support
+  // -------------------------------------------------------------
+  function injectXButtons() {
+    const tweets = document.querySelectorAll('article[data-testid="tweet"]:not(.ytdl-x-processed)');
+
+    tweets.forEach((tweet) => {
+      const hasMedia = tweet.querySelector('video, [data-testid="videoPlayer"], [data-testid="videoComponent"]');
+      if (!hasMedia) return;
+
+      const actionBar = tweet.querySelector('[role="group"]');
+      if (!actionBar || actionBar.querySelector('.ytdl-x-btn-wrapper')) return;
+
+      tweet.classList.add('ytdl-x-processed');
+
+      const wrapper = document.createElement('div');
+      wrapper.className = 'ytdl-x-btn-wrapper';
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'ytdl-x-btn';
+      btn.title = 'Descargar video de X';
+      btn.setAttribute('aria-label', 'Descargar video de X');
+      btn.innerHTML = `
+        <svg viewBox="0 0 24 24">
+          <path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM17 13l-5 5-5-5h3V9h4v4h3z"/>
+        </svg>
+      `;
+
+      const menu = document.createElement('div');
+      menu.className = 'ytdl-x-menu';
+      menu.innerHTML = `
+        <button type="button" class="ytdl-menu-item" data-action="video">
+          <span class="icon">📹</span>
+          <span>Video MP4 (Mejor)</span>
+        </button>
+        <button type="button" class="ytdl-menu-item" data-action="audio">
+          <span class="icon">🎵</span>
+          <span>Audio MP3 (320k)</span>
+        </button>
+      `;
+
+      btn.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleMenu(menu);
+      });
+
+      const getTweetContext = () => {
+        const statusLink = tweet.querySelector('a[href*="/status/"]');
+        const textEl = tweet.querySelector('[data-testid="tweetText"]');
+        const snippet = textEl?.textContent?.trim()?.slice(0, 75);
+        return {
+          url: statusLink?.href || window.location.href,
+          title: snippet || `Post de X ${Date.now()}`
+        };
+      };
+
+      menu.querySelector('[data-action="video"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeMenu(menu);
+        const { url, title } = getTweetContext();
+        startBackendDownload({
+          url,
+          type: 'video',
+          format: 'mp4',
+          quality: 'best',
+          title
+        });
+      });
+
+      menu.querySelector('[data-action="audio"]').addEventListener('click', (e) => {
+        e.stopPropagation();
+        closeMenu(menu);
+        const { url, title } = getTweetContext();
+        startBackendDownload({
+          url,
+          type: 'audio',
+          format: 'mp3',
+          quality: '320k',
+          title
+        });
+      });
+
+      wrapper.append(btn, menu);
+      actionBar.appendChild(wrapper);
+    });
+  }
+
+  // -------------------------------------------------------------
+  // 10. Route and Run Injections
   // -------------------------------------------------------------
   function scanAndInject() {
     const host = window.location.hostname;
@@ -881,6 +1125,10 @@
       injectInstagramButtons();
     } else if (host.includes('facebook.com') || host.includes('fb.watch')) {
       injectFacebookButtons();
+    } else if (host.includes('tiktok.com')) {
+      injectTikTokButtons();
+    } else if (host === 'x.com' || host.endsWith('.x.com') || host === 'twitter.com' || host.endsWith('.twitter.com')) {
+      injectXButtons();
     }
   }
 

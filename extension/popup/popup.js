@@ -384,7 +384,9 @@ async function detectActiveTab() {
       const isYouTube = /(?:youtube\.com\/(?:watch|shorts|embed|live)|youtu\.be\/)/i.test(url);
       const isInstagram = /(?:instagram\.com\/(?:p|reel|reels)\/)/i.test(url);
       const isFacebook = /(?:facebook\.com\/(?:watch|reel|reels|share|.*videos?|video\.php)|fb\.watch\/)/i.test(url);
-      if (isYouTube || isInstagram || isFacebook) {
+      const isTikTok = /(?:tiktok\.com\/(?:@[\w.-]+\/(?:video|photo)\/\d+|t\/[\w-]+)|v[mt]\.tiktok\.com\/)/i.test(url);
+      const isTwitterX = /(?:(?:x|twitter)\.com\/(?:[\w.]+\/status\/\d+|i\/(?:status|broadcasts)\/[\w-]+)|t\.co\/)/i.test(url);
+      if (isYouTube || isInstagram || isFacebook || isTikTok || isTwitterX) {
         videoUrlInput.value = url;
         clearUrlBtn.style.display = 'block';
         await loadVideoInfo(url);
@@ -490,7 +492,7 @@ function updateDownloadButtonText() {
 async function handleStartDownload() {
   const url = videoUrlInput.value.trim();
   if (!url) {
-    alert('Por favor, ingresa una URL válida de YouTube, Instagram o Facebook.');
+    alert('Por favor, ingresa una URL válida de YouTube, TikTok, X, Instagram o Facebook.');
     videoUrlInput.focus();
     return;
   }

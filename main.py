@@ -425,7 +425,7 @@ class YouTubeDownloader(ctk.CTk):
         self._platform_var = ctk.StringVar(value="AUTO")
         self._platform_seg = ctk.CTkSegmentedButton(
             plat_row,
-            values=["AUTO", "YOUTUBE", "TIKTOK", "INSTAGRAM", "FACEBOOK", "KICK"],
+            values=["AUTO", "YOUTUBE", "TIKTOK", "X", "INSTAGRAM", "FACEBOOK", "KICK"],
             variable=self._platform_var,
             command=self._on_platform_change,
             height=32,
@@ -451,7 +451,7 @@ class YouTubeDownloader(ctk.CTk):
 
         self.url_entry = tac_entry(
             url_inner,
-            placeholder="youtube.com/...  ·  tiktok.com/@user/video/...  ·  kick.com/user/videos/...",
+            placeholder="youtube.com/...  ·  tiktok.com/@user/video/...  ·  x.com/user/status/...",
             height=42,
         )
         self.url_entry.grid(row=0, column=0, sticky="ew", padx=(0, 8))
@@ -464,7 +464,7 @@ class YouTubeDownloader(ctk.CTk):
         )
         self.load_btn.grid(row=0, column=1)
 
-        body_label(url_card, "  Admite: YouTube  ·  YouTube Music  ·  TikTok  ·  Instagram  ·  Facebook  ·  Kick").grid(
+        body_label(url_card, "  Admite: YouTube  ·  YouTube Music  ·  TikTok  ·  X (Twitter)  ·  Instagram  ·  Facebook  ·  Kick").grid(
             row=4, column=0, padx=14, pady=(0, 4), sticky="w")
 
         # ── Cookie auth row (Instagram / TikTok) ────────────────────────────────
@@ -822,8 +822,8 @@ class YouTubeDownloader(ctk.CTk):
     def _on_platform_change(self, value: str):
         """Called when the platform segmented button changes."""
         self._platform = value.lower()
-        # Quality menu enabled for YouTube, Kick and Facebook
-        is_multi = self._platform in ("auto", "youtube", "kick", "facebook")
+        # Quality menu enabled for YouTube, Kick, Facebook and X
+        is_multi = self._platform in ("auto", "youtube", "kick", "facebook", "x")
         self.quality_menu.configure(
             state="normal" if is_multi else "disabled",
             text_color=OFF_WHITE if is_multi else "#444444",
@@ -833,6 +833,8 @@ class YouTubeDownloader(ctk.CTk):
             self._cookie_hint.configure(text="  🟢  Kick no requiere cookies")
         elif self._platform == "facebook":
             self._cookie_hint.configure(text="  ℹ️  Usa cookies si el video de Facebook es de grupo o privado")
+        elif self._platform == "x":
+            self._cookie_hint.configure(text="  ℹ️  Usa cookies en X si el post tiene restricción de edad o sesión")
         else:
             self._cookie_hint.configure(text="  ℹ️  Requerido para Instagram (Cierra Chrome si está abierto)")
 
@@ -849,7 +851,7 @@ class YouTubeDownloader(ctk.CTk):
         self.load_btn.configure(state=state)
         url = self.url_entry.get().strip()
         plat = self._resolve_platform(url)
-        if enabled and plat not in ("youtube", "kick", "facebook"):
+        if enabled and plat not in ("youtube", "kick", "facebook", "x", "twitter"):
             self.quality_menu.configure(state="disabled", text_color="#444444")
         else:
             self.quality_menu.configure(state=state, text_color=OFF_WHITE if enabled else "#444444")
@@ -876,6 +878,8 @@ class YouTubeDownloader(ctk.CTk):
                 "  · https://www.youtube.com/shorts/...\n"
                 "  · https://www.tiktok.com/@user/video/...\n"
                 "  · https://vm.tiktok.com/...\n"
+                "  · https://x.com/user/status/...\n"
+                "  · https://twitter.com/user/status/...\n"
                 "  · https://www.instagram.com/reel/...\n"
                 "  · https://www.facebook.com/watch/?v=...\n"
                 "  · https://www.facebook.com/reel/...\n"
@@ -887,7 +891,7 @@ class YouTubeDownloader(ctk.CTk):
 
         # Update quality menu state based on platform
         plat = self._resolve_platform(url)
-        is_multi = plat in ("youtube", "kick", "facebook")
+        is_multi = plat in ("youtube", "kick", "facebook", "x", "twitter")
         self.quality_menu.configure(
             state="normal" if is_multi else "disabled",
             text_color=OFF_WHITE if is_multi else "#444444",

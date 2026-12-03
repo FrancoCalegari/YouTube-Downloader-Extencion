@@ -41,9 +41,12 @@ SUPPORTED_RE = re.compile(
     r'((www|music|m)\.)?youtube\.com/(watch|shorts|embed|v|playlist|browse|channel|user)?'
     r'|youtu\.be/'
     # TikTok
-    r'|(www\.)?tiktok\.com/@[\w.]+/video/'
+    r'|(www\.|m\.)?tiktok\.com/(@[\w.-]+/(video|photo)/|t/)'
     r'|vm\.tiktok\.com/'
     r'|vt\.tiktok\.com/'
+    # X (Twitter)
+    r'|(www\.|mobile\.)?(x|twitter)\.com/([\w.]+/status/|i/(status|broadcasts)/)'
+    r'|t\.co/'
     # Instagram
     r'|(www\.)?instagram\.com/(reels?|p|tv)/'
     # Facebook
@@ -61,10 +64,12 @@ STANDARD_HEIGHTS = [144, 240, 360, 480, 720, 1080, 1440, 2160]
 # ── Helpers de plataforma ────────────────────────────────────────────────────
 
 def detect_platform(url: str) -> str:
-    """Devuelve 'youtube', 'tiktok', 'instagram', 'facebook' o 'kick' segun la URL."""
+    """Devuelve 'youtube', 'tiktok', 'x', 'instagram', 'facebook' o 'kick' segun la URL."""
     u = url.lower()
     if 'tiktok.com' in u:
         return 'tiktok'
+    if 'x.com/' in u or 'twitter.com/' in u or 't.co/' in u:
+        return 'x'
     if 'instagram.com' in u:
         return 'instagram'
     if 'facebook.com' in u or 'fb.watch' in u:
@@ -332,7 +337,7 @@ def build_ydl_opts(
     # Seleccion de formato
     if audio_only:
         fmt = "bestaudio/best"
-    elif plat in ("youtube", "kick", "facebook"):
+    elif plat in ("youtube", "kick", "facebook", "x", "twitter"):
         if quality == "Mejor disponible":
             fmt = "bestvideo+bestaudio/best"
         elif quality.endswith("p") and quality[:-1].isdigit():
